@@ -3364,7 +3364,7 @@ fn every_stat_shows_its_own_reading() {
 fn a_custom_button_shows_its_icon_or_image_and_label() {
     let show = |options: &str| {
         let text =
-            format!("[bar.main]\nstart=['mine']\n[widget.mine]\ntype='custom_button'\n{options}");
+            format!("[bar.main]\nstart=['mine']\ncenter=[]\nend=[]\n[widget.mine]\ntype='custom_button'\n{options}");
         let (hits, data) = paint(&text, &json!({}), &Status::default(), 400);
         let hit = hits
             .into_iter()
