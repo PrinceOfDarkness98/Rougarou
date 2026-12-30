@@ -118,6 +118,27 @@ fn draw(page: &Page, settings: &Settings, (w, h): (i32, i32)) -> Vec<ui::Hit> {
 }
 
 #[test]
+fn switching_pages_keeps_targets_in_place_and_respects_disabled_motion() {
+    let (mut page, mut settings) = page();
+    page.run(Act::Page("services".into()));
+    let targets = |settings: &Settings| {
+        draw(&page, settings, (1020, 500))
+            .iter()
+            .map(ui::Hit::rect)
+            .collect::<Vec<_>>()
+    };
+    settings.animations = true;
+    settings.animation_speed = 0.1;
+    assert!(page.progress(&settings) < 1.);
+    // The first layout determines whether the scrollbar needs space.
+    draw(&page, &settings, (1020, 500));
+    let during = targets(&settings);
+    settings.animations = false;
+    assert_eq!(page.progress(&settings), 1.);
+    assert_eq!(during, targets(&settings));
+}
+
+#[test]
 fn settings_navigation_fits_small_windows_and_scaled_displays() {
     let (mut page, mut settings) = page();
     for (w, h, scale) in [
@@ -684,10 +705,43 @@ fn a_switch_row_keeps_its_reset_button_and_one_toggle_target() {
 }
 
 #[test]
+fn hidden_settings_are_found_and_owned_up_to() {
+    let (mut page, settings) = page();
+    let key = store::path("osd.kinds.wifi");
+    let listed = |page: &Page| page.shown().iter().any(|r| r.path == key);
+    let offers = |page: &Page| {
+        let hits = draw(page, &settings, (1540, 900));
+        let of = |h: &&ui::Hit| matches!(h.action, Action::Settings(Act::ChangedOnly));
+        hits.iter().filter(of).count()
+    };
+    page.go("notifications");
+    // The filter is always there; the note comes with the first change that does not show.
+    assert!(!page.advanced() && !listed(&page) && offers(&page) == 1);
+    page.query = "osd.kinds.wifi".into();
+    assert!(listed(&page));
+    page.query.clear();
+    page.store = page.store.saved_with("osd.kinds.wifi", false.into());
+    assert!(!listed(&page) && offers(&page) == 2);
+    page.run(Act::ChangedOnly);
+    // It says so, with a way back.
+    assert!(listed(&page) && offers(&page) == 2);
+    page.run(Act::ChangedOnly);
+    page.store = page.store.saved_with("shell.settings_show_advanced", true.into());
+    assert!(listed(&page) && offers(&page) == 1);
+}
+
+#[test]
 fn every_setting_has_a_card() {
+    std::thread::scope(|scope| {
+        let basic = scope.spawn(|| cards(false));
+        assert!(cards(true) > 700 && basic.join().unwrap() > 400);
+    });
+}
+
+fn cards(advanced: bool) -> usize {
     let (mut page, settings) = page();
     for (key, value) in [
-        ("shell.settings_show_advanced", Toml::from(true)),
+        ("shell.settings_show_advanced", Toml::from(advanced)),
         ("nightlight.enabled", true.into()),
         ("theme.source", "builtin".into()),
     ] {
@@ -746,7 +800,7 @@ fn every_setting_has_a_card() {
             }
         }
     }
-    assert!(seen > 700, "{seen}");
+    seen
 }
 
 /// The settings that change nothing the shell knows about.
@@ -758,13 +812,14 @@ fn unread_settings_say_so() {
     let before = known(&user);
     let mut wrong = vec![];
     for row in &page.rows {
-        // The compositor reads its own, this window reads the next three itself, and no guess below names a palette.
+        // The compositor reads its own, this window reads the next four itself, and no guess below names a palette.
         let key = row.path.join(".");
         if row.path.is_empty()
             || row.path[0] == "rougarou"
             || [
                 "accessibility.ui_scale",
                 "shell.settings_expand_all_groups",
+                "shell.settings_show_advanced",
                 "shell.settings_window_translucent",
                 "theme.builtin",
             ]
@@ -892,7 +947,10 @@ fn unread_widget_settings_say_so() {
                 bar::gesture(&settings, "DP-1", "probe", "left");
             }
         }
-        let read = bar::READ.take();
+        let mut read = bar::READ.take();
+        if *kind == "den" {
+            read.extend(super::super::den::Options::default().read_by_menu());
+        }
         for row in &rows {
             let key = row.path[2..].join(".");
             // What the mouse does is asked for by the name of the gesture.
@@ -912,6 +970,27 @@ fn unread_widget_settings_say_so() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_dock_in_the_bar_is_listed_and_can_be_moved_and_taken_off() {
+    let (mut page, _) = page();
+    page.go("bar:default");
+    let lists = |page: &Page| page.layout().lanes.map(|l| l.iter().filter(|id| *id == "dock").count());
+    assert_eq!(lists(&page), [0; 3]);
+    page.store = page.store.saved_with("dock.in_bar", true.into());
+    assert_eq!(lists(&page), [1, 0, 0]);
+    let mut next = page.layout();
+    let index = next.lanes[0].iter().position(|id| id == "dock").unwrap();
+    next.lanes[0].remove(index);
+    let off = page.arrange(&next);
+    assert!(off.iter().any(|(path, v)| path.join(".") == "dock.in_bar" && *v == Some(false.into())));
+    next.lanes[1].push("dock".into());
+    for (path, value) in page.arrange(&next) {
+        assert_ne!(path[0], "dock");
+        page.store = page.store.saved_with(&path.join("."), value.unwrap());
+    }
+    assert_eq!(lists(&page), [0, 1, 0]);
 }
 
 #[test]
@@ -1130,10 +1209,10 @@ fn pictures_show_real_settings_and_change_them() {
         ("dock", "dock.position", "right"),
         ("launcher", "shell.panel.launcher_position", "bottom_left"),
         ("panels", "shell.panel.control_center_placement", "floating"),
-        ("notifications", "notification.position", "bottom_right"),
+        ("notifications", "notification.position", "top_right"),
         ("notifications", "osd.position", "center_left"),
         ("rougarou", "rougarou.layout.default", "monocle"),
-        ("screenshot", "shell.screenshot.ask_name", "true"),
+        ("screenshot", "shell.screenshot.ask_name", "false"),
     ] {
         page.go(name);
         assert!(sets(&page, key, value), "{name}: {key}");
@@ -1153,7 +1232,7 @@ fn every_widget_has_its_own_place_with_all_its_settings() {
 
 #[cfg(test)]
 fn widget_in_reach(kind: &str) {
-    const HIGH: i32 = 3600;
+    const HIGH: i32 = 4000;
     let (mut page, settings) = page();
     // To look at them: a folder for a picture of each.
     let out = std::env::var_os("ROUGAROU_BENCHES").map(std::path::PathBuf::from);
@@ -1268,4 +1347,40 @@ fn a_new_display_mode_can_be_taken_back() {
     );
     // Nothing changes, so there is nothing to ask.
     assert_eq!(mode("auto"), []);
+}
+
+#[test]
+fn widgets_follow_the_bar_until_they_have_a_look_of_their_own() {
+    let (mut page, _) = page();
+    let word = |page: &Page, key: &str| page.store.key(key).map(|v| super::store::text(&v)).unwrap_or_default();
+    assert_eq!(word(&page, "widget.clock.look"), "drawn");
+    page.store = page.store.saved_with("bar.default.widget_look", "icon".into());
+    page.store = page.store.saved_with("bar.default.icon_color", "tertiary".into());
+    assert_eq!(word(&page, "widget.clock.look"), "icon");
+    assert_eq!(word(&page, "widget.volume.icon_color"), "tertiary");
+    assert!(page.store.own_look("clock").is_empty());
+    page.store = page.store.saved_with("widget.clock.look", "drawn".into());
+    page.store = page.store.saved_with("widget.clock.style", "box".into());
+    page.store = page.store.saved_with("widget.clock.format", "{:%H}".into());
+    page.store = page.store.saved_with("widget.clock.show_tooltip", false.into());
+    page.store = page.store.saved_with("widget.clock.capsule_fill", "error".into());
+    page.store = page.store.saved_with("widget.volume.icon_color", "".into());
+    assert_eq!(word(&page, "widget.volume.icon_color"), "tertiary");
+    assert!(page.store.own_look("volume").is_empty());
+    page.store = page.store.saved_with("widget.workspaces.style", "minimal".into());
+    assert_eq!(word(&page, "widget.clock.look"), "drawn");
+    // Only what is about the look goes back to the bar.
+    let own: Vec<_> = page.store.own_look("clock").iter().map(|(p, _)| p[2].clone()).collect();
+    assert_eq!(own, ["capsule_fill", "look", "style"]);
+    assert!(page.store.own_look("workspaces").is_empty());
+    // A look from a file would come back if only what was saved here went away.
+    let of = |text: &str| toml::from_str::<Toml>(text).unwrap();
+    let mut store = Store::new(of("widget.clock.style='box'"), of("widget.clock.style='glass'"), None);
+    let own = store.own_look("clock");
+    assert_eq!(own, [(super::store::path("widget.clock.style"), Some("".into()))]);
+    assert!(store.saved_with("widget.clock.style", "".into()).own_look("clock").is_empty());
+    // What a widget's panel leaves out is its own business.
+    page.ask(Ask::Sheet(Sheet::Widget("clock".into())));
+    page.run(Act::ChangedOnly);
+    assert!(page.asks[0].changed && !page.changed_only);
 }

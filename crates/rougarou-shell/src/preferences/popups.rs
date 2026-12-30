@@ -130,6 +130,8 @@ pub struct Open {
     pub query: String,
     pub selected: usize,
     pub scroll: f64,
+    /// Shows only what was changed where the page does not, and the other way around.
+    pub changed: bool,
 }
 
 impl Ask {
@@ -252,6 +254,7 @@ impl Open {
             query: String::new(),
             selected,
             scroll: 0.,
+            changed: false,
         };
         open.scroll = (selected as f64 - 3.).max(0.) * open.pitch();
         if let Ask::Glyphs { chosen, .. } = &open.ask {
@@ -582,22 +585,13 @@ impl Page {
                             pitch - SPACE_XS,
                             pitch - SPACE_XS,
                         ];
-                        let (fill, ink) = if name == chosen {
-                            ("primary", "on_primary")
-                        } else if v.over(rect) {
-                            ("hover", "on_hover")
-                        } else {
-                            ("", "on_surface")
-                        };
-                        if !fill.is_empty() {
-                            v.c.fill(rect, [settings.radius(6.); 4], settings.role(fill));
-                        }
+                        let ink = v.tile(rect, 6., settings.role("primary"), name == chosen, v.over(rect));
                         v.c.glyph(
                             style::glyph(name),
                             28.,
                             rect[0] + rect[2] / 2.,
                             rect[1] + rect[3] / 2.,
-                            settings.role(ink),
+                            ink,
                         );
                         v.hits.push(super::super::bar::hit(
                             rect,
@@ -1158,11 +1152,11 @@ impl Page {
     ) {
         let settings = v.settings;
         let hot = v.over(rect);
-        v.pick(rect, selected, hot);
-        let ink = settings.role("on_surface");
+        let (ink, tint) = v.pick(rect, selected, hot);
         let mut left = x + SPACE_SM;
         if !item.glyph.is_empty() {
-            v.c.glyph(style::glyph(&item.glyph), 16., left + 8., y + h / 2., ink);
+            let icon = if chosen && !selected { settings.role("primary") } else { tint };
+            v.c.glyph(style::glyph(&item.glyph), 16., left + 8., y + h / 2., icon);
             left += 16. + SPACE_SM;
         }
         if let Some(icon) = &item.icon {
@@ -1186,7 +1180,7 @@ impl Page {
                 FONT_BODY,
                 right - FONT_BODY / 2.,
                 y + h / 2.,
-                settings.role("primary"),
+                if selected { tint } else { settings.role("primary") },
             );
             right -= FONT_BODY + SPACE_SM;
         }
@@ -1273,8 +1267,25 @@ impl Page {
             Sheet::Widget(id) => self.store.kind(id),
             _ => String::new(),
         };
+        let only = self.changed_only != open.changed;
         // A widget is set up in parts, except when only what was changed is shown.
-        let part = (widget && !self.changed_only).then_some(open.selected);
+        let shows = |r: &Row| {
+            r.visible(&self.store)
+                && (!r.advanced || self.advanced() || only)
+                && !(widget && only && !self.changed(r))
+        };
+        // Parts with nothing to set are left out.
+        let parts: Vec<usize> = (0..3)
+            .filter(|p| {
+                rows.iter()
+                    .any(|r| !r.idle && shows(r) && super::benches::section(&kind, r) == *p)
+            })
+            .collect();
+        let part = (widget && !only).then(|| {
+            let first = parts.first().copied().unwrap_or(super::benches::BASICS);
+            Some(open.selected).filter(|p| parts.contains(p)).unwrap_or(first)
+        });
+        let last = part.is_none() || part >= parts.last().copied();
         let body = |v: &mut View, x: f64, mut y: f64, w: f64| {
             if let Sheet::Entry(control) = sheet {
                 return self.form(v, control, x, y, w);
@@ -1318,14 +1329,19 @@ impl Page {
             let visible: Vec<_> = rows
                 .iter()
                 .filter(|r| {
-                    r.visible(&self.store)
-                        && (!r.advanced || self.store.on("shell.settings_show_advanced"))
-                        && !(widget && self.changed_only && !self.changed(r))
+                    shows(r)
                         // What does nothing yet would only be in the way.
                         && part.is_none_or(|p| !r.idle && super::benches::section(&kind, r) == p)
                 })
                 .collect();
             let mut visible = visible;
+            if let Sheet::Widget(id) = sheet {
+                let own = self.store.own_look(id);
+                if !own.is_empty() {
+                    let follow = act(Act::Set(own));
+                    y = self.filtered(v, "Has its own look", "Follow the bar", follow, [x, y, w]) + SPACE_SM;
+                }
+            }
             if let Sheet::Widget(id) = sheet
                 && let Some(part) = part
             {
@@ -1384,12 +1400,16 @@ impl Page {
                     } + SPACE_SM;
                 }
             }
-            if let Sheet::Widget(id) = sheet
-                && part != Some(super::benches::BASICS)
-                && part != Some(super::benches::LOOK)
-            {
-                y = self.widget_tools(v, id, x, y + SPACE_SM, w);
-                y = self.widget_reset(v, id, x, y, w);
+            if let Sheet::Widget(id) = sheet {
+                y = if only {
+                    self.filtered(v, super::page::ONLY_CHANGED, "Show all", act(Act::ChangedOnly), [x, y, w])
+                } else {
+                    self.kept_back(v, rows.iter(), [x, y, w])
+                };
+                if last {
+                    y = self.widget_tools(v, id, x, y + SPACE_SM, w);
+                    y = self.widget_reset(v, id, x, y, w);
+                }
             }
             y
         };
@@ -1405,7 +1425,8 @@ impl Page {
         let pointer = v.pointer.take();
         let natural = v.measure(|v| body(v, 0., 0., room));
         v.pointer = pointer;
-        let tabs = if part.is_some() { TALL + SPACE_MD } else { 0. };
+        let tabbed = part.filter(|_| parts.len() > 1);
+        let tabs = if tabbed.is_some() { TALL + SPACE_MD } else { 0. };
         let around = 2. * pad + SMALL + SPACE_SM + tabs;
         // The parts of a widget differ in height, and their tabs should stay under the pointer.
         let top = part.map(|_| (h * 0.06).max(24.));
@@ -1435,7 +1456,7 @@ impl Page {
             &title,
             trash,
         );
-        if let Some(part) = part {
+        if let Some(part) = tabbed {
             let items = [
                 ("adjustments", "Basics"),
                 ("palette", "Look"),
@@ -1444,9 +1465,11 @@ impl Page {
             let items: Vec<_> = items
                 .into_iter()
                 .enumerate()
+                .filter(|(i, _)| parts.contains(i))
                 .map(|(i, (glyph, label))| (glyph, label, act(Act::Part(i))))
                 .collect();
-            v.tabs([left, y, room, TALL], &items, Some(part), true, false);
+            let chosen = parts.iter().position(|p| *p == part);
+            v.tabs([left, y, room, TALL], &items, chosen, true, false);
         }
         let area = [left, y + tabs, room, tall - around];
         let limit = v.scroll(area, open.scroll, natural > area[3] + 0.5, body);
@@ -1490,8 +1513,12 @@ impl Page {
     }
 }
 
-/// Whether an entry says enough to be added: a filter must look for something.
+/// Whether an entry says enough to be added: a filter must look for something, a search action do something.
 pub fn ready(draft: &store::Draft) -> bool {
+    let empty = |key| draft.table.get(key).is_some_and(|t| store::text(t).trim().is_empty());
+    if draft.table.contains_key("pattern") && (empty("pattern") || empty("command")) {
+        return false;
+    }
     !draft.table.contains_key("match_content")
         || ["match", "match_content"].iter().any(|key| {
             draft
@@ -1538,6 +1565,16 @@ fn entry(control: &Control, new: bool) -> Vec<Row> {
         joined: false,
     };
     match control {
+        Control::Searches => {
+            let name = |end: &str| format!("settings.widgets.search-action.{end}");
+            vec![
+                plain("name", &name("name"), line(""), ""),
+                plain("pattern", &name("pattern"), line(&name("pattern-placeholder")), ""),
+                plain("command", &name("command"), line(&name("command-placeholder")), ""),
+                plain("regex", &name("regex"), Control::Toggle, ""),
+                plain("terminal", &name("terminal"), Control::Toggle, ""),
+            ]
+        }
         Control::Session => {
             let mut custom = pick(
                 "session.actions",
@@ -1790,6 +1827,9 @@ fn groups() -> Vec<Row> {
 /// The settings a new entry starts with.
 pub fn blank(control: &Control) -> toml::Table {
     let text = match control {
+        Control::Searches => {
+            "enabled=true\nname=''\npattern=''\ncommand=''\nregex=false\nterminal=false"
+        }
         Control::Session => {
             "action='command'\nenabled=true\ncommand=\"notify-send 'Rougarou' 'Custom session entry'\"\nlabel=''\nglyph=''\nshortcut=''\ncountdown_seconds=0.0\nvariant='default'"
         }
@@ -1839,7 +1879,7 @@ fn colours_survive_the_picker_and_lists_can_be_searched() {
             .collect::<Vec<_>>(),
         ["Sans Serif", "Fira Sans", "sans"]
     );
-    for control in [Control::Session, Control::Idle, Control::Filters] {
+    for control in [Control::Session, Control::Idle, Control::Filters, Control::Searches] {
         let table = blank(&control);
         for row in entry(&control, true) {
             assert!(!row.title.starts_with("settings."), "{}", row.title);

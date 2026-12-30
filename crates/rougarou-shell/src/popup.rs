@@ -219,7 +219,16 @@ impl Content {
             Self::Tip(tip) => {
                 let round = [settings.radius(6.); 4];
                 c.fill(body, round, settings.role("surface"));
-                c.fill(body, round, style::alpha(settings.role("primary"), 0.08));
+                let accent = settings.role("primary");
+                c.gradient(
+                    body,
+                    round,
+                    false,
+                    &[
+                        (0., style::alpha(accent, 0.15)),
+                        (1., style::alpha(accent, 0.03)),
+                    ],
+                );
                 c.border(
                     body,
                     round,
@@ -283,11 +292,9 @@ impl Content {
                         continue;
                     }
                     let hot = *over == Some(i) && row.action.is_some();
-                    if hot {
-                        c.fill(line, [settings.radius(8.); 4], settings.role("primary"));
-                    }
+                    let v = super::view::View { c, settings, pointer: None, hits: &mut vec![] };
                     let ink = if hot {
-                        settings.role("on_primary")
+                        v.pick(line, true, false).0
                     } else if row.action.is_some() {
                         settings.role("on_surface")
                     } else {
@@ -476,7 +483,12 @@ impl Shell {
                 .wl_surface()
                 .set_input_region(Some(region.wl_region()));
         }
-        if menu && let (Some(seat), Some(serial)) = (self.seats.seats().next(), self.serial) {
+        // The menu of a window has a whole surface of its own to notice clicks, and no click to show for a grab.
+        let alone = self
+            .surfaces
+            .iter()
+            .any(|s| s.kind == Kind::Menu && s.layer.wl_surface() == parent);
+        if menu && !alone && let (Some(seat), Some(serial)) = (self.seats.seats().next(), self.serial) {
             popup.xdg_popup().grab(&seat, serial);
         }
         popup.wl_surface().commit();
@@ -506,6 +518,8 @@ impl Shell {
         }
         if keep == 0 {
             self.hover = None;
+            self.window_menu = None;
+            self.surfaces.retain(|s| s.kind != Kind::Menu);
         }
     }
 
@@ -559,6 +573,42 @@ impl Shell {
             least,
             Content::Menu(rows, None, source),
         );
+    }
+
+    /// The compositor asks for the menu of a window. It opens once the surface under it is there.
+    pub fn ask_window_menu(&mut self, asked: Value) {
+        self.close_popups(0);
+        if self.lock.is_some() {
+            return;
+        }
+        let output = self
+            .outputs
+            .outputs()
+            .find(|o| asked["output"] == output_name(&self.outputs, o));
+        if let Some(output) = output {
+            self.window_menu = Some(asked);
+            self.add(output, Kind::Menu);
+        }
+    }
+
+    pub fn open_window_menu(&mut self) {
+        let surface = self.surfaces.iter().find(|s| s.kind == Kind::Menu);
+        let Some((asked, surface)) = self
+            .window_menu
+            .take()
+            .zip(surface.map(|s| s.layer.wl_surface().clone()))
+        else {
+            return;
+        };
+        let rows = taskbar::window_menu(&asked, &self.snapshot, &self.apps);
+        if rows.is_empty() {
+            return self.close_popups(0);
+        }
+        let content = Content::Menu(rows, None, None);
+        // Popups hang from the middle of what they belong to, so this puts the corner at the pointer.
+        let width = content.size(&self.settings, 220.).0;
+        let [x, y] = ["x", "y"].map(|key| asked[key].as_f64().unwrap_or_default());
+        self.popup(&surface, [x, y, width, 1.], Edge::Bottom, 0., 220., content);
     }
 
     /// Shows rows a tray item sent: in the menu waiting for them, or a new one.
@@ -648,7 +698,11 @@ impl Shell {
     /// Handles pointer events on popups, and closes menus on a press anywhere else.
     pub fn popup_pointer(&mut self, event: &PointerEvent) -> bool {
         let Some(i) = self.popups.iter().position(|p| p.is(&event.surface)) else {
-            let away = matches!(event.kind, PointerEventKind::Press { .. }) && self.menu_open();
+            let beside = |s: &Surface| {
+                s.kind == Kind::Menu && s.layer.wl_surface() == &event.surface
+            };
+            let away = matches!(event.kind, PointerEventKind::Press { .. })
+                && (self.menu_open() || self.surfaces.iter().any(beside));
             if away {
                 self.close_popups(0);
             }
@@ -797,20 +851,30 @@ impl Shell {
             return;
         };
         let target_rect = hit.rect();
-        let tip = if s.kind == Kind::Dock {
+        let item = match hit.action {
+            Action::Dock(i) => Some(i),
+            _ => (s.kind == Kind::Dock).then_some(target),
+        };
+        let tip = if let Some(item) = item {
             let windows = ui::windows(&self.snapshot);
             Some(Tip::Text(dock::tooltip(
-                dock::items(&self.settings, &self.apps, windows, &name).get(target),
+                dock::items(&self.settings, &self.apps, windows, &name).get(item),
                 &self.apps,
             )))
         } else {
             match &hit.action {
+                action if s.kind == Kind::Panel && self.panel.as_deref() == Some("den") => {
+                    self.status.den.hint(action, &self.apps).map(Tip::Text)
+                }
                 action if s.kind == Kind::Panel => super::center::tip(action)
                     .or_else(|| match self.panel.as_deref() {
                         Some("launcher") => super::launcher::hint(action, &self.settings),
                         _ => None,
                     })
                     .map(|t| Tip::Text(t.into())),
+                Action::Task(task) => {
+                    taskbar::tooltip(&self.settings, &self.snapshot, &name, task).map(Tip::Text)
+                }
                 Action::Tray(id) => self.tray.find(id).map(|i| Tip::Text(i.tooltip())),
                 Action::Widget(id) => {
                     bar::tooltip(&self.settings, &self.status, &self.snapshot, &name, id)
@@ -849,6 +913,7 @@ impl Shell {
                 .pool
                 .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
             Canvas::paint(data, w, h, p.scale, |c| {
+                c.skin.set(super::view::skin(&self.settings, "popups"));
                 p.content.draw(c, &self.settings, p.body)
             });
             p.extra
@@ -937,4 +1002,24 @@ fn menus_and_tips_size_to_their_rows_and_skip_what_cannot_be_chosen() {
     ]))
     .size(&settings, 0.);
     assert!(table.0 <= 306. && table.1 > one.1);
+}
+
+#[test]
+fn menus_follow_the_style_of_the_bar() {
+    let row = Row { label: "Open".into(), action: Some(Action::Close), glyph: "pin", submenu: false };
+    let menu = Content::Menu(vec![row], Some(0), None);
+    let drawn = |text: &str| {
+        let settings = Settings::read(text);
+        let mut pixels = vec![0; 160 * 60 * 4];
+        Canvas::paint(&mut pixels, 160, 60, 1, |c| {
+            c.skin.set(super::view::skin(&settings, "popups"));
+            menu.draw(c, &settings, [0., 0., 160., 60.]);
+        });
+        pixels
+    };
+    let of = |style: &str| drawn(&format!("bar.default.widget_style='{style}'"));
+    let all: std::collections::HashSet<_> = super::bar::STYLES.into_iter().map(of).collect();
+    assert_eq!(all.len(), super::bar::STYLES.len());
+    let own = "bar.default.widget_style='box'\nshell.surface_style.popups='glass'";
+    assert_eq!(drawn(own), of("glass"));
 }

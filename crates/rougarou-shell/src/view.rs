@@ -1,7 +1,9 @@
 //! Controls shared by panels: they draw themselves and leave a hit for the pointer.
 use super::{
     Canvas, Settings, bar,
-    draw::{Font, Rect},
+    draw::{Font, Radii, Rect},
+    generate::{contrast, readable},
+    look::Edge,
     style,
     ui::{Action, Hit},
 };
@@ -24,6 +26,109 @@ pub struct View<'a> {
     pub settings: &'a Settings,
     pub pointer: Option<(f64, f64)>,
     pub hits: &'a mut Vec<Hit>,
+}
+
+/// What a highlight says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    /// Something to click, at rest.
+    Rest,
+    Hover,
+    /// The current row or tab, which gets a mark as well.
+    Chosen,
+    /// Switched on, without a mark.
+    On,
+}
+
+/// The style of highlights on a part of the shell: its own, or that of the bar all others are based on, shown or not.
+pub fn skin(settings: &Settings, surface: &str) -> &'static str {
+    let known = |style: &str| bar::STYLES.into_iter().find(|s| *s == style);
+    let own = settings.shell.surface_style.get(surface);
+    own.and_then(|style| known(style))
+        .or(known(settings.bars.base.style()))
+        .unwrap_or("none")
+}
+
+/// A highlight in a style of the bar.
+fn dress(settings: &Settings, style: &str, state: State, accent: u32, hot: bool) -> bar::Capsule {
+    use State::*;
+    let (a, light) = (style::alpha, settings.role("on_surface"));
+    let mut look = bar::preset(settings, &settings.bars.base, style, accent);
+    // No text reads on both ends of the bar's gradient in every palette.
+    look.fill[1] = if style == "solid" { accent } else { look.fill[1] };
+    let over = state == Hover || state == Rest && hot;
+    if matches!(style, "none" | "solid") && matches!(state, Rest | Hover) {
+        look.under = None;
+        look.fill = [match style {
+            _ if !over => settings.role("surface_variant"),
+            "none" => a(accent, 0.11),
+            _ => a(accent, 0.18),
+        }; 2];
+    }
+    if (style, state) == ("glass", Hover) {
+        // Whole rows and tiles would outshine the chosen one.
+        look.fill = look.fill.map(|color| a(color, 0.5));
+    }
+    let more = if hot { 0.05 } else { 0. };
+    let veil = match (style, state) {
+        ("none", Rest | Hover) | ("solid", _) => 0,
+        // Its fill is the color of cards.
+        ("capsule", Rest | Hover) => a(light, 0.08 + more),
+        (_, Rest) => a(light, more),
+        (_, Hover) => a(light, 0.04),
+        // Glass is light already, and has its rim to show that it is on.
+        (_, Chosen) | ("glass", On) => a(accent, 0.14 + more),
+        (_, On) => a(accent, 0.2 + more),
+    };
+    look.fill = look.fill.map(|color| style::over(veil, color));
+    look.border = match (style, state) {
+        ("box", On) => Some((accent, 2.)),
+        ("box", Chosen) => Some((accent, 1.)),
+        ("glass", Chosen) => Some((a(accent, 0.6), 1.)),
+        ("solid" | "underline", On) => None,
+        (_, On) => Some((a(accent, 0.8), 1.)),
+        // The width is for the bar’s own widgets.
+        _ => look.border.map(|(color, _)| (color, 1.)),
+    };
+    look.underline = look.underline.and_then(|(color, width)| match state {
+        Rest | Hover => over.then_some((a(color, 0.4), width)),
+        _ => Some((color, width)),
+    });
+    look
+}
+
+/// Text and accent that can be read on a highlight, on the window as well as on a card.
+fn inks(settings: &Settings, look: &bar::Capsule, accent: u32) -> (u32, u32) {
+    let backs = ["surface", "surface_variant"].map(|role| settings.role(role) | 0xff00_0000);
+    let all = backs.map(|back| look.fill.map(|fill| style::over(fill, back)));
+    let least = |ink: u32| all.iter().flatten().map(|on| contrast(ink, *on)).fold(f64::MAX, f64::min);
+    // The nearest color that reads on all of it, or else what comes closest.
+    let on = |ink: u32, wanted: f64| {
+        let near = all.iter().flatten().map(|on| readable(ink, *on, wanted));
+        let tries = [ink].into_iter().chain(near).chain([0xffff_ffff, 0xff00_0000]);
+        tries.clone().find(|c| least(*c) >= wanted).unwrap_or_else(|| {
+            tries.max_by(|a, b| least(*a).total_cmp(&least(*b))).unwrap_or(ink)
+        })
+    };
+    match look.under {
+        Some(_) => [on(settings.role("on_primary"), 4.5); 2].into(),
+        None => (on(settings.role("on_surface"), 4.5), on(accent, 3.)),
+    }
+}
+
+/// Whether the chosen row or tab gets a mark. The others are clear without one.
+fn marked(style: &str) -> bool {
+    !matches!(style, "box" | "underline" | "solid")
+}
+
+pub fn card(c: &Canvas, settings: &Settings, rect: Rect, radius: f64, opacity: f64) {
+    let round = [settings.radius(radius); 4];
+    let base = style::alpha(settings.role("surface_variant"), opacity);
+    let top = style::mix(base, settings.role("primary"), 0.09);
+    c.gradient(rect, round, true, &[(0., top), (1., base)]);
+    if settings.shell.card_borders {
+        c.border(rect, round, 1., settings.role("outline"));
+    }
 }
 
 impl View<'_> {
@@ -73,6 +178,62 @@ impl View<'_> {
     fn snap(&self, [x, y, w, h]: Rect) -> Rect {
         let on = |n: f64| (n * self.c.scale).round() / self.c.scale;
         [on(x), on(y), on(x + w) - on(x), on(y + h) - on(y)]
+    }
+
+    /// Corners of a highlight this high. Capsules are rounder than the rest.
+    pub fn round(&self, radius: f64, high: f64) -> f64 {
+        let own = self.settings.radius(radius);
+        match self.c.skin.get() {
+            "capsule" => own.max((high / 2.).min(self.settings.radius(14.))),
+            _ => own,
+        }
+    }
+
+    /// Draws a highlight. Returns what text and accents on it are drawn in.
+    pub fn face(&self, rect: Rect, radius: f64, (state, hot): (State, bool), accent: u32) -> (u32, u32) {
+        let look = dress(self.settings, self.c.skin.get(), state, accent, hot);
+        look.paint(self.c, rect, [self.round(radius, rect[3]); 4], 1., Edge::Top);
+        inks(self.settings, &look, accent)
+    }
+
+    /// The pointer is on this part of something. Returns the color of what is on it.
+    pub fn hover(&self, rect: Rect, round: Radii) -> u32 {
+        let accent = self.settings.role("primary");
+        let look = dress(self.settings, self.c.skin.get(), State::Hover, accent, false);
+        look.paint(self.c, rect, round, 1., Edge::Top);
+        inks(self.settings, &look, accent).0
+    }
+
+    /// What is behind a button. Returns the color of what is on it.
+    pub fn back(&self, rect: Rect, variant: Variant, live: bool) -> u32 {
+        let (settings, hot) = (self.settings, live && self.over(rect));
+        let round = [self.round(6., rect[3]); 4];
+        let outline = settings.role("outline");
+        if live && matches!(variant, Variant::Default | Variant::Outline | Variant::Ghost) {
+            if variant == Variant::Outline {
+                // These can be on a picture.
+                self.c.fill(rect, round, settings.role("surface"));
+            }
+            let ink = match variant {
+                Variant::Ghost if !hot => settings.role("on_surface"),
+                _ => self.face(rect, 6., (State::Rest, hot), settings.role("primary")).0,
+            };
+            if settings.shell.button_borders {
+                self.c.border(rect, round, 1., outline);
+            }
+            return ink;
+        }
+        let (mut fill, mut ink) = self.colors(variant, false, false);
+        if hot {
+            fill = style::mix(fill, ink, 0.12);
+            ink = readable(ink, fill, 4.5);
+        }
+        let dim = if live { 1. } else { 0.55 };
+        self.c.fill(rect, round, style::alpha(fill, dim));
+        if settings.shell.button_borders {
+            self.c.border(rect, round, 1., style::alpha(outline, dim));
+        }
+        style::alpha(ink, dim)
     }
 
     /// Fill and ink of a button.
@@ -140,16 +301,7 @@ impl View<'_> {
         action: Option<Action>,
     ) {
         let rect = self.snap(rect);
-        let (settings, hot) = (self.settings, action.is_some() && self.over(rect));
-        let (fill, ink) = self.colors(variant, hot, false);
-        let dim = if action.is_some() { 1. } else { 0.55 };
-        let (fill, ink) = (style::alpha(fill, dim), style::alpha(ink, dim));
-        let round = [settings.radius(6.); 4];
-        self.c.fill(rect, round, fill);
-        if settings.shell.button_borders {
-            self.c
-                .border(rect, round, 1., style::alpha(settings.role("outline"), dim));
-        }
+        let ink = self.back(rect, variant, action.is_some());
         let [x, y, w, h] = rect;
         let middle = y + h / 2.;
         if label.is_empty() {
@@ -176,66 +328,66 @@ impl View<'_> {
 
     /// The panel section every tab is built from.
     pub fn card(&self, rect: Rect, opacity: f64) {
-        let rect = self.snap(rect);
-        let round = [self.settings.radius(12.); 4];
-        self.c.fill(
-            rect,
-            round,
-            style::alpha(self.settings.role("surface_variant"), 0.84 * opacity),
-        );
-        if self.settings.shell.card_borders {
-            self.c
-                .border(rect, round, 1., self.settings.role("outline"));
-        }
+        card(self.c, self.settings, self.snap(rect), 12., 0.84 * opacity);
     }
 
-    /// The back of something to click, in its own colour while it is on.
-    pub fn lit(&self, rect: Rect, color: u32, on: bool, hot: bool) {
-        let round = [self.settings.radius(10.); 4];
-        self.c.fill(
-            rect,
-            round,
-            if on {
-                style::alpha(color, if hot { 0.28 } else { 0.18 })
-            } else {
-                style::alpha(
-                    self.settings.role("surface_variant"),
-                    if hot { 0.98 } else { 0.75 },
-                )
-            },
-        );
-        if on || hot {
-            self.c.border(
-                rect,
-                round,
-                1.,
-                style::alpha(color, if hot { 0.8 } else { 0.45 }),
-            );
-        } else if self.settings.shell.card_borders {
-            self.c
-                .border(rect, round, 1., self.settings.role("outline"));
+    /// The back of something to click, in its own colour while it is on. Returns the color of its text.
+    pub fn lit(&self, rect: Rect, color: u32, on: bool, hot: bool) -> u32 {
+        if !on {
+            let round = [self.round(10., rect[3]); 4];
+            let base = self.settings.role("surface_variant");
+            let opacity = if hot { 0.98 } else { 0.75 };
+            self.c.fill(rect, round, style::alpha(base, opacity));
+            if !hot && self.settings.shell.card_borders {
+                self.c.border(rect, round, 1., self.settings.role("outline"));
+            }
         }
+        self.tile(rect, 10., color, on, hot)
     }
 
-    pub fn slab(&self, rect: Rect, on: bool, hot: bool) {
-        self.lit(rect, self.settings.role("primary"), on, hot);
+    /// The highlight of something with a picture, which a filled one would hide.
+    pub fn tile(&self, rect: Rect, radius: f64, color: u32, on: bool, hot: bool) -> u32 {
+        if !on && !hot {
+            return self.settings.role("on_surface");
+        }
+        let filled = !["", "surface_variant"].contains(&self.settings.bars.base.capsule_fill.as_str());
+        let style = match self.c.skin.get() {
+            "solid" => "none",
+            "capsule" if filled => "none",
+            style => style,
+        };
+        let state = if on { State::Chosen } else { State::Hover };
+        let mut look = dress(self.settings, style, state, color, on && hot);
+        if on && style != "underline" {
+            look.border = Some((color, if style == "box" { 2. } else { 1. }));
+        }
+        look.paint(self.c, rect, [self.round(radius, rect[3]); 4], 1., Edge::Top);
+        inks(self.settings, &look, color).0
     }
 
-    /// A row of a list: marked at its start when it is the chosen one.
-    pub fn pick(&self, rect: Rect, chosen: bool, hot: bool) {
-        let (accent, round) = (self.settings.role("primary"), [self.settings.radius(6.); 4]);
-        if chosen || hot {
-            self.c.fill(
-                rect,
-                round,
-                style::alpha(accent, if chosen { 0.18 } else { 0.09 }),
-            );
-        }
-        if chosen {
-            let [x, y, _, h] = rect;
-            let length = (h - 2. * SPACE_SM).clamp(4., 28.);
-            self.c
-                .fill([x, y + (h - length) / 2., 3., length], [1.5; 4], accent);
+    pub fn slab(&self, rect: Rect, on: bool, hot: bool) -> u32 {
+        self.lit(rect, self.settings.role("primary"), on, hot)
+    }
+
+    /// A row of a list: marked at its start when it is the chosen one. Returns the color of its text and its icon.
+    pub fn pick(&self, rect: Rect, chosen: bool, hot: bool) -> (u32, u32) {
+        let accent = self.settings.role("primary");
+        match (chosen, hot) {
+            (true, _) => {
+                let inks = self.face(rect, 6., (State::Chosen, hot), accent);
+                if marked(self.c.skin.get()) {
+                    let [x, y, _, h] = rect;
+                    let length = (h - 2. * SPACE_SM).clamp(4., 28.);
+                    let bar = [x + 3., y + (h - length) / 2., 3., length];
+                    self.c.fill(bar, [1.5; 4], inks.1);
+                }
+                inks
+            }
+            (_, true) => self.face(rect, 6., (State::Hover, false), accent),
+            _ => (
+                self.settings.role("on_surface"),
+                self.settings.role("on_surface_variant"),
+            ),
         }
     }
 
@@ -309,22 +461,19 @@ impl View<'_> {
             .centred(&text, x + SPACE_MD, top + title.h + SPACE_XS, room, ink);
     }
 
-    pub fn tab(&self, rect @ [x, y, w, h]: Rect, on: bool) {
+    /// One of several tabs. Returns the color of its text and its icon.
+    pub fn tab(&self, rect @ [x, y, w, h]: Rect, on: bool) -> (u32, u32) {
+        if !on {
+            return self.pick(rect, false, self.over(rect));
+        }
         let accent = self.settings.role("primary");
-        if on || self.over(rect) {
-            self.c.fill(
-                rect,
-                [self.settings.radius(8.); 4],
-                style::alpha(accent, if on { 0.16 } else { 0.08 }),
-            );
+        let inks = self.face(rect, 8., (State::Chosen, self.over(rect)), accent);
+        if marked(self.c.skin.get()) {
+            let side = SPACE_SM.max(self.round(8., h));
+            let bar = [x + side, y + h - 3., w - 2. * side, 2.];
+            self.c.fill(bar, [1.; 4], inks.1);
         }
-        if on {
-            self.c.fill(
-                [x + SPACE_SM, y + h - 3., w - 2. * SPACE_SM, 3.],
-                [1.5; 4],
-                accent,
-            );
-        }
+        inks
     }
 
     /// Separate buttons, one of them chosen, as wide as their contents or, with `fill`, sharing the whole width.
@@ -338,7 +487,6 @@ impl View<'_> {
     ) {
         let count = items.len().max(1) as f64;
         let each = (w - (count - 1.) * SPACE_XS) / count;
-        let (settings, accent) = (self.settings, self.settings.role("primary"));
         let mut left = x;
         for (i, (glyph, label, action)) in items.iter().enumerate() {
             let icon = if glyph.is_empty() { 0. } else { FONT_BODY };
@@ -354,8 +502,7 @@ impl View<'_> {
             let wide = if fill { each } else { 2. * SPACE_MD + content };
             let rect = [left, y, wide, h];
             let on = chosen == Some(i);
-            self.tab(rect, on);
-            let ink = settings.role(if on { "primary" } else { "on_surface" });
+            let (ink, tint) = self.tab(rect, on);
             let at = left + (wide - content) / 2.;
             if icon > 0. {
                 self.c.glyph(
@@ -363,11 +510,7 @@ impl View<'_> {
                     FONT_BODY,
                     at + icon / 2.,
                     y + h / 2.,
-                    if on {
-                        accent
-                    } else {
-                        settings.role("on_surface_variant")
-                    },
+                    tint,
                 );
             }
             if let Some(line) = &row {
@@ -415,7 +558,7 @@ impl View<'_> {
         card: u32,
         pad: f64,
     ) {
-        let (settings, r) = (self.settings, self.settings.radius(6.));
+        let (settings, r) = (self.settings, self.round(6., h));
         self.c.fill([x, y, w, h], [r; 4], card);
         let mut left = x;
         for (i, (glyph, label, action)) in items.iter().enumerate() {
@@ -426,27 +569,15 @@ impl View<'_> {
                 h,
             ];
             let (on, hot) = (chosen == Some(i), self.over(rect));
-            let (start, end) = (
-                if i == 0 { r } else { 0. },
-                if i + 1 == items.len() { r } else { 0. },
-            );
-            if on || hot {
-                self.c.fill(
-                    rect,
-                    [start, end, end, start],
-                    settings.role(if on { "primary" } else { "hover" }),
-                );
-            }
             if i > 0 {
                 self.rule([left - 1., y, 1., h]);
             }
-            let ink = settings.role(if on {
-                "on_primary"
-            } else if hot {
-                "on_hover"
+            let ink = if on || hot {
+                let state = if on { State::On } else { State::Hover };
+                self.face(rect, 6., (state, on && hot), settings.role("primary")).0
             } else {
-                "on_surface"
-            });
+                settings.role("on_surface")
+            };
             self.label(rect, glyph, label, ink);
             self.hits.push(bar::hit(rect, action.clone()));
             left += rect[2] + 1.;
@@ -496,19 +627,8 @@ impl View<'_> {
         action: impl Into<Option<Action>>,
     ) {
         let action = action.into();
-        let (fill, ink) = self.colors(variant, action.is_some() && self.over(rect), false);
         // Without an action it is disabled.
-        let (fill, ink) = if action.is_some() {
-            (fill, ink)
-        } else {
-            (style::alpha(fill, 0.55), style::alpha(ink, 0.55))
-        };
-        let round = [self.settings.radius(6.); 4];
-        self.c.fill(rect, round, fill);
-        if self.settings.shell.button_borders {
-            self.c
-                .border(rect, round, 1., self.settings.role("outline"));
-        }
+        let ink = self.back(rect, variant, action.is_some());
         self.label(rect, glyph, text, ink);
         if let Some(action) = action {
             self.hits.push(bar::hit(rect, action));
@@ -521,21 +641,11 @@ impl View<'_> {
         rect: Rect,
         text: &str,
         (size, pad): (f64, f64),
-        opacity: f64,
         action: Action,
-    ) {
+    ) -> u32 {
         let (settings, [x, y, w, h]) = (self.settings, rect);
         let hot = self.over(rect);
-        self.c.fill(
-            rect,
-            [settings.radius(6.); 4],
-            if hot {
-                settings.role("hover")
-            } else {
-                style::alpha(settings.role("surface_variant"), opacity)
-            },
-        );
-        let ink = settings.role(if hot { "on_hover" } else { "on_surface" });
+        let ink = self.back(rect, Variant::Default, true);
         self.c.glyph(
             style::glyph("chevron-down"),
             size,
@@ -557,6 +667,7 @@ impl View<'_> {
             },
         );
         self.hits.push(bar::hit(rect, action));
+        ink
     }
 
     /// A separator that fades out at both ends.
@@ -602,11 +713,19 @@ impl View<'_> {
             thumb,
             thumb,
         ];
+        let target = [left, middle - 16., room, 32.];
+        if self.over(target) {
+            let halo = thumb / 2. + 4.;
+            self.c.fill(
+                [at[0] - 4., at[1] - 4., 2. * halo, 2. * halo],
+                [halo; 4],
+                style::alpha(settings.role("primary"), 0.2),
+            );
+        }
         self.c.fill(at, [thumb / 2.; 4], settings.role("primary"));
         self.c
             .border(at, [thumb / 2.; 4], 2., settings.role("surface"));
-        self.hits
-            .push(bar::hit([left, middle - 16., room, 32.], action));
+        self.hits.push(bar::hit(target, action));
     }
 
     /// A slider like the lights of a mixing desk. `top` is the loudness at its end, past 1 is too loud.
@@ -796,4 +915,71 @@ impl View<'_> {
             style::alpha(self.settings.role("on_surface_variant"), 0.5),
         );
     }
+}
+
+#[test]
+fn hovering_an_unselected_tile_strengthens_its_background() {
+    let settings = Settings::read("");
+    let opacity = |hot| {
+        let mut pixels = [0; 32 * 32 * 4];
+        Canvas::paint(&mut pixels, 32, 32, 1., |c| {
+            View {
+                c,
+                settings: &settings,
+                pointer: None,
+                hits: &mut vec![],
+            }
+            .slab([0., 0., 32., 32.], false, hot);
+        });
+        u32::from_ne_bytes(pixels.as_chunks::<4>().0[16 * 32 + 16]) >> 24
+    };
+    let (idle, hovered) = (opacity(false), opacity(true));
+    assert!(hovered > idle, "idle {idle}, hovered {hovered}");
+}
+
+#[test]
+fn highlights_follow_the_bar_and_stay_readable() {
+    let mut poor = vec![];
+    for palette in super::settings::palettes(false) {
+        for (light, strong) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut settings = Settings::read(&format!(
+                "theme.builtin='{palette}'\naccessibility.high_contrast={strong}"
+            ));
+            settings.light = light;
+            let accent = settings.role("primary");
+            let backs = ["surface", "surface_variant"].map(|r| settings.role(r) | 0xff00_0000);
+            for style in bar::STYLES {
+                for state in [State::Rest, State::Hover, State::Chosen, State::On] {
+                    for hot in [false, true] {
+                        let look = dress(&settings, style, state, accent, hot);
+                        let (ink, tint) = inks(&settings, &look, accent);
+                        for back in backs {
+                            for fill in look.fill {
+                                let on = style::over(fill, back);
+                                if contrast(ink, on) < 4.5 || contrast(tint, on) < 3. {
+                                    poor.push(format!("{palette} light={light} {style} {state:?}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                // What is chosen never looks like what the pointer is on.
+                let [hover, chosen] = [State::Hover, State::Chosen]
+                    .map(|state| dress(&settings, style, state, accent, false));
+                assert_ne!(hover.fill, chosen.fill, "{palette} {style}");
+            }
+        }
+    }
+    poor.dedup();
+    assert!(poor.is_empty(), "{} hard to read: {poor:#?}", poor.len());
+
+    let style = |text: &str| skin(&Settings::read(text), "dock");
+    assert_eq!(style(""), "tint");
+    assert_eq!(style("bar.default.widget_style='solid'"), "solid");
+    assert_eq!(style("bar.default.enabled=false\nbar.default.widget_style='box'"), "box");
+    assert_eq!(style("bar.default.widget_style='no such style'"), "none");
+    let one = "bar.default.monitor.DP-1.widget_style='solid'\nbar.default.widget_style='tint'";
+    assert_eq!(style(one), "tint");
+    let own = |dock: &str| style(&format!("bar.default.widget_style='box'\nshell.surface_style={{dock='{dock}',osd='tint'}}"));
+    assert_eq!([own("raised"), own(""), own("no such style")], ["raised", "box", "box"]);
 }

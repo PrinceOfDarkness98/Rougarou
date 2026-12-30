@@ -336,20 +336,20 @@ pub fn emblem(group: &str) -> Option<&'static str> {
         "theme" => Some("palette"),
         "interface" => Some("typography"),
         "borders" => Some("border-outer"),
-        "motion" => Some("player-play"),
+        "highlights" => Some("sparkles"),
         "desktop-theme" => Some("brush"),
         "accessibility" => Some("accessible"),
         "built-in" | "providers" => Some("apps"),
         "windows" => Some("app-window"),
+        "workspaces" => Some("stack-2"),
+        "shell" => Some("layout-dashboard"),
+        "wallpaper" => Some("photo"),
         "shadows" | "shape" => Some("shadow"),
-        "blur" => Some("blur"),
         "transparency" => Some("droplet"),
         "panel-surfaces" | "layout" | "desktop" => Some("layout-dashboard"),
         "general" | "behavior" => Some("adjustments"),
-        "directories" => Some("folder"),
         "monitors" | "display" | "rougarou-output" => Some("device-desktop"),
-        "transition" | "effects" => Some("sparkles"),
-        "automation" => Some("refresh"),
+        "effects" => Some("sparkles"),
         "picker" => Some("photo"),
         "focus-styling" => Some("focus-2"),
         "pinned-apps" => Some("pin"),
@@ -358,8 +358,7 @@ pub fn emblem(group: &str) -> Option<&'static str> {
         "home" => Some("home"),
         "widgets" | "widget-list" => Some("layout-grid"),
         "screen-corners" => Some("border-radius"),
-        "hot-corners" => Some("pointer"),
-        "capsules" => Some("capsule-horizontal"),
+        "widget-defaults" => Some("capsule-horizontal"),
         "presets" => Some("bookmark"),
         "dead-zone" => Some("square-off"),
         "network" => Some("network"),
@@ -369,7 +368,7 @@ pub fn emblem(group: &str) -> Option<&'static str> {
         "screenshot-capture" => Some("camera"),
         "screenshot-output" => Some("download"),
         "launcher" => Some("rocket"),
-        "osd" | "toasts" => Some("message-circle"),
+        "osd" => Some("message-circle"),
         "kinds" => Some("list-check"),
         "history" | "screen-time" => Some("history"),
         "filtering" => Some("filter"),
@@ -390,10 +389,7 @@ pub fn emblem(group: &str) -> Option<&'static str> {
         "night-light" => Some("moon"),
         "lifecycle" => Some("player-play"),
         "rougarou-tiling" => Some("layout-grid"),
-        "rougarou-tiling-scrolling" => Some("arrows-horizontal"),
-        "rougarou-tiling-master-stack" => Some("layout-sidebar"),
-        "rougarou-tiling-dwindle" => Some("layout-dashboard"),
-        "rougarou-tiling-monocle" => Some("square"),
+        "rougarou-tiling-layouts" => Some("arrows-horizontal"),
         "rougarou-overview" => Some("grid-dots"),
         "rougarou-input" => Some("mouse"),
         "rougarou-rules" => Some("app-window"),
@@ -404,7 +400,6 @@ pub fn emblem(group: &str) -> Option<&'static str> {
         "machine-account" => Some("user"),
         "machine-updates" => Some("download"),
         "recording" => Some("video"),
-        "window-switcher" => Some("switch-horizontal"),
         "rougarou-scratchpads" | "rougarou-scratchpad" => Some("notes"),
         _ => None,
     } {
@@ -685,19 +680,18 @@ impl Page {
                         (from, at) = (left, at + SMALL + SPACE_XS);
                     }
                     let rect = [from, at, room, SMALL];
-                    v.tab(rect, on);
-                    let accent = settings.role("primary");
+                    let (ink, _) = v.tab(rect, on);
                     c.write(
                         &label,
                         from + SPACE_MD,
                         at + (SMALL - label.h) / 2.,
-                        if on { accent } else { text },
+                        ink,
                     );
                     c.write(
                         &count,
                         from + SPACE_MD + label.w + SPACE_SM,
                         at + (SMALL - count.h) / 2.,
-                        quiet,
+                        if on { ink } else { quiet },
                     );
                     v.hits.push(bar::hit(rect, act(Act::Layer((*mods).into()))));
                     from += room + SPACE_XS;

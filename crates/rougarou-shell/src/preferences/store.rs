@@ -201,14 +201,8 @@ impl Store {
         {
             return self.draft.as_ref()?.table.get(key).cloned();
         }
-        // This switches the windows' animations too, so it is on only while both are.
-        if path == ["shell", "animation", "enabled"]
-            && !self.on("rougarou.animations.enabled")
-            && self.paw.is_some()
-        {
-            return Some(false.into());
-        }
         self.own(path)
+            .filter(|value| !self.blank(path, value))
             .or_else(|| self.get(&inherited(path)?))
             .or_else(|| {
                 let [root, id, key @ ..] = path else {
@@ -216,9 +210,9 @@ impl Store {
                 };
                 if root == "widget"
                     && let [key] = key
-                    && matches!(key.as_str(), "capsule" | "show_tooltip")
+                    && let Some(key) = catalog::shared(&self.kind(id), key)
                     && let Some(bar) =
-                        self.own(&["bar".into(), catalog::bar(self).into(), key.clone()])
+                        self.own(&["bar".into(), catalog::bar(self).into(), key.into()])
                 {
                     return Some(bar);
                 }
@@ -226,6 +220,31 @@ impl Store {
                     .then(|| catalog::widget_default(&self.kind(id), &key.join(".")))
                     .flatten()
             })
+    }
+
+    /// Takes back what makes a widget look unlike the others on its bar, as far as it was set here.
+    pub fn own_look(&self, id: &str) -> Vec<Change> {
+        let whole = |key: &str| vec!["widget".to_string(), id.into(), key.into()];
+        let kind = self.kind(id);
+        let set = self.table(&format!("widget.{id}"));
+        set.keys()
+            .filter(|key| catalog::looks(&kind, key))
+            .map(|key| whole(key))
+            .filter(|path| self.overridden(path) && self.own(path).is_some_and(|now| !self.blank(path, &now)))
+            .map(|path| {
+                // What a file says would come back, so there it is an empty text that follows the bar.
+                let empty = Some(Value::from("")).filter(|v| at(&self.base, &path).is_some() && self.blank(&path, v));
+                (path, empty)
+            })
+            .collect()
+    }
+
+    /// An empty text that leaves a widget with the look of its bar. For lines it means none.
+    fn blank(&self, path: &[String], value: &Value) -> bool {
+        matches!(path, [root, id, key] if root == "widget"
+            && value.as_str() == Some("")
+            && !["capsule_border", "underline"].contains(&key.as_str())
+            && catalog::looks(&self.kind(id), key))
     }
 
     /// The value written for exactly this setting.
@@ -526,7 +545,7 @@ impl Store {
         }
         !path.is_empty()
             && at(&self.saved, path).is_some()
-            && at(&self.merged, path) != at(&self.base, path)
+            && at(&self.merged, path).filter(|now| !self.blank(path, now)) != at(&self.base, path)
     }
 
     /// Whether this came from the window rather than from a file the user wrote.
@@ -755,12 +774,14 @@ impl Store {
         let to = |key: &str, value: Option<Value>| (path(&format!("rougarou.{key}")), value);
         let n = value.and_then(number);
         match from.join(".").as_str() {
-            "shell.animation.enabled" => vec![to("animations.enabled", value.cloned())],
-            "shell.animation.speed" => vec![to(
-                "animations.slowdown",
-                n.filter(|n| *n > 0.)
-                    .map(|n| (1. / n).clamp(0.1, 100.).into()),
-            )],
+            // Until it is set, the slide between workspaces follows the windows. Here each has its own switch.
+            "rougarou.animations.enabled" => {
+                let slide = path("rougarou.animations.workspaces");
+                match self.own(&slide) {
+                    None => vec![(slide.clone(), self.get(&slide))],
+                    Some(_) => vec![],
+                }
+            }
             "shell.font_family" => {
                 let size = self
                     .key("rougarou.theme.font")
@@ -982,6 +1003,18 @@ fn compositor_edits_keep_monitors_and_shared_values_in_step() {
         gaps[0],
         (path("appearance.focus_ring_width"), Some(1.into()))
     );
+    let slide = path("rougarou.animations.workspaces");
+    assert_eq!(
+        store.linked(&path("rougarou.animations.enabled"), Some(&true.into())),
+        [(slide.clone(), Some(false.into()))]
+    );
+    let set = Editor::sample(of("[animations]\nworkspaces=true"));
+    let set = Store::new(table(), table(), Some(set));
+    assert!(set.on("rougarou.animations.workspaces"));
+    assert!(set.linked(&path("rougarou.animations.enabled"), Some(&true.into())).is_empty());
+    for own in ["shell.animation.enabled", "shell.animation.speed"] {
+        assert!(store.linked(&path(own), Some(&1.into())).is_empty());
+    }
     assert_eq!(
         store.linked(&path("shell.shadow.direction"), Some(&"down_left".into())),
         [

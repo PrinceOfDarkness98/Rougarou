@@ -224,6 +224,10 @@ impl CompositorHandler for Shell {
             .find(|s| s.layer.wl_surface() == surface)
         {
             s.dirty |= !std::mem::take(&mut s.waiting);
+        } else if let Some(w) = &mut self.preferences
+            && w.window.wl_surface() == surface
+        {
+            w.dirty = true;
         }
     }
     fn surface_enter(
@@ -459,7 +463,7 @@ impl Shell {
     /// Pointer events on panels that draw their own controls.
     fn sheet_pointer(&mut self, event: &PointerEvent) -> bool {
         let Some(
-            panel @ ("clipboard" | auth::PANEL | "session" | "windows" | "launcher" | "dmenu" | "bar"
+            panel @ ("clipboard" | auth::PANEL | "session" | "windows" | "launcher" | "den" | "dmenu" | "bar"
             | "keyboard" | "looks" | "bars"),
         ) = self.panel.as_deref()
         else {
@@ -469,7 +473,7 @@ impl Shell {
             panel == "clipboard",
             panel == "windows",
             picker::is(Some(panel)),
-            matches!(panel, "launcher" | "dmenu" | "bar" | "keyboard"),
+            matches!(panel, "launcher" | "den" | "dmenu" | "bar" | "keyboard"),
         );
         let Some(s) = self
             .surfaces
@@ -488,7 +492,14 @@ impl Shell {
                 let entered = matches!(event.kind, PointerEventKind::Enter { .. });
                 s.pointer = Some((x, y));
                 s.dirty |= entered || prev != target;
+                let follow = target
+                    .filter(|_| panel == "den" && prev != target)
+                    .map(|i| s.hits[i].action.clone())
+                    .filter(|action| self.status.den.follows(action));
                 self.hover(&event.surface, target);
+                if let Some(action) = follow {
+                    self.activate(action, None);
+                }
             }
             PointerEventKind::Leave { .. } => {
                 (s.pointer, s.dirty) = (None, true);
@@ -709,6 +720,60 @@ impl PointerHandler for Shell {
                         self.tray.press(&id, button == 0x111, (x as i32, y as i32));
                     }
                 }
+                PointerEventKind::Press {
+                    button: button @ 0x110..=0x112,
+                    serial,
+                    ..
+                } if let Some(ui::Hit {
+                    action: ui::Action::Task(task),
+                    ..
+                }) = hit
+                    && match button {
+                        0x110 => true,
+                        // Commands of the user's own come first.
+                        0x111 => {
+                            let name = output_name(&self.outputs, &s.output);
+                            bar::gesture(&self.settings, &name, &task.widget, "right").is_none()
+                        }
+                        _ => !task.middle.is_empty(),
+                    } =>
+                {
+                    let task = task.clone();
+                    self.serial = Some(serial);
+                    self.hover(&event.surface, None);
+                    self.press_task(&event.surface, (x, y), button, &task);
+                }
+                PointerEventKind::Press {
+                    button: 0x111,
+                    serial,
+                    ..
+                } if s.kind == Kind::Dock
+                    || hit.is_some_and(|h| matches!(h.action, ui::Action::Dock(_))) =>
+                {
+                    s.drag = None;
+                    self.serial = Some(serial);
+                    let index = match hit.map(|h| &h.action) {
+                        Some(ui::Action::Dock(i)) => *i,
+                        _ => match s.hits.iter().position(|h| h.contains(x as i32, y as i32)) {
+                            Some(i) => i,
+                            None => continue,
+                        },
+                    };
+                    let docked = s.kind == Kind::Dock;
+                    let output = s.output.clone();
+                    let name = output_name(&self.outputs, &output);
+                    let windows = ui::windows(&self.snapshot);
+                    let items = dock::items(&self.settings, &self.apps, windows, &name);
+                    if let Some(item) = items.get(index) {
+                        let rows = dock::menu(item, &self.settings, &self.apps, Some(&name));
+                        let (cell, gap) = if docked {
+                            (self.settings.docks.get(&name).icon_size, 28.)
+                        } else {
+                            (style::GLYPH, style::SPACE_MD)
+                        };
+                        self.open_menu(&event.surface, (x, y), cell, gap, 240., rows, None);
+                    }
+                }
                 PointerEventKind::Press { button, serial, .. }
                     if s.kind == Kind::Bar
                         && (button != 0x110
@@ -727,27 +792,6 @@ impl PointerHandler for Shell {
                             _ => continue,
                         },
                     );
-                }
-                PointerEventKind::Press {
-                    button: 0x111,
-                    serial,
-                    ..
-                } if s.kind == Kind::Dock => {
-                    s.drag = None;
-                    self.serial = Some(serial);
-                    let Some(index) = s.hits.iter().position(|h| h.contains(x as i32, y as i32))
-                    else {
-                        continue;
-                    };
-                    let output = s.output.clone();
-                    let name = output_name(&self.outputs, &output);
-                    let windows = ui::windows(&self.snapshot);
-                    let items = dock::items(&self.settings, &self.apps, windows, &name);
-                    if let Some(item) = items.get(index) {
-                        let rows = dock::menu(item, &self.settings, &self.apps, &name);
-                        let cell = self.settings.docks.get(&name).icon_size;
-                        self.open_menu(&event.surface, (x, y), cell, 28., 240., rows, None);
-                    }
                 }
                 PointerEventKind::Press {
                     button: 0x110,

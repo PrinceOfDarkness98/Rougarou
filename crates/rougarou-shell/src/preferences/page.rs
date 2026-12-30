@@ -2,8 +2,9 @@
 use super::super::{
     bar,
     draw::Rect,
+    motion,
     style::{self, *},
-    view::{Variant, View},
+    view::{self, Variant, View},
 };
 use super::{
     Act, Page,
@@ -53,10 +54,12 @@ fn resting(v: &mut View, x: f64, y: f64, w: f64) -> f64 {
     y + 44.
 }
 
+pub const ONLY_CHANGED: &str = "Only what was changed is shown";
+
 impl Page {
     pub fn shown(&self) -> Vec<&Row> {
         let query = self.query.trim().to_lowercase();
-        let advanced = self.store.on("shell.settings_show_advanced");
+        let all = self.advanced() || self.searching() || self.changed_only;
         self.rows
             .iter()
             .filter(|row| {
@@ -66,10 +69,53 @@ impl Page {
                     row.matches(&query)
                 }
             })
-            .filter(|row| advanced || !row.advanced)
+            .filter(|row| all || !row.advanced)
             .filter(|row| !self.changed_only || self.changed(row))
             .filter(|row| row.visible(&self.store))
             .collect()
+    }
+
+    pub fn advanced(&self) -> bool {
+        self.store.on("shell.settings_show_advanced")
+    }
+
+    /// Says how many settings among `rows` were changed that are not shown. Returns where to go on.
+    pub fn kept_back<'a>(
+        &self,
+        v: &mut View,
+        rows: impl Iterator<Item = &'a Row>,
+        [x, y, w]: [f64; 3],
+    ) -> f64 {
+        let count = rows
+            .filter(|r| r.advanced && r.visible(&self.store) && self.changed(r))
+            .count();
+        if self.advanced() || self.changed_only || count == 0 {
+            return y;
+        }
+        let text = format!(
+            "{count} advanced setting{} changed",
+            if count == 1 { "" } else { "s" }
+        );
+        self.filtered(v, &text, "Show", act(Act::ChangedOnly), [x, y, w])
+    }
+
+    /// A quiet line about what is shown, with a button that does something about it.
+    pub fn filtered(&self, v: &mut View, text: &str, label: &str, action: super::super::ui::Action, [x, y, w]: [f64; 3]) -> f64 {
+        let (settings, middle) = (v.settings, y + SMALL / 2.);
+        let wide = v.button_width("", label);
+        let glyph = style::glyph("adjustments");
+        let ink = settings.role("on_surface_variant");
+        v.c.glyph(glyph, FONT_BODY, x + FONT_BODY / 2., middle, ink);
+        let from = FONT_BODY + SPACE_SM;
+        let long = v.text(text, (FONT_CAPTION, 400), x + from, middle, w - from - wide, ink);
+        v.button(
+            [x + from + long + SPACE_SM, y, wide, SMALL],
+            "",
+            label,
+            Variant::Default,
+            action,
+        );
+        y + SMALL + SPACE_SM
     }
 
     pub fn searching(&self) -> bool {
@@ -94,6 +140,7 @@ impl Page {
 
     pub fn draw(&self, v: &mut View, w: f64, h: f64) {
         let settings = v.settings;
+        v.c.skin.set(super::super::view::skin(settings, "settings"));
         let fade = if self.store.on("shell.settings_window_translucent") {
             0.8
         } else {
@@ -157,12 +204,24 @@ impl Page {
         }
         if let Some(rect) = self.ring.and_then(|i| v.hits.get(i)).map(|hit| hit.rect()) {
             v.c.border(
+                [rect[0] - 3., rect[1] - 3., rect[2] + 6., rect[3] + 6.],
+                [settings.radius(7.); 4],
+                4.,
+                settings.role("surface"),
+            );
+            v.c.border(
                 [rect[0] - 2., rect[1] - 2., rect[2] + 4., rect[3] + 4.],
                 [settings.radius(6.); 4],
                 2.,
                 settings.role("secondary"),
             );
         }
+    }
+
+    pub(super) fn progress(&self, settings: &super::Settings) -> f64 {
+        self.switched.map_or(1., |start| {
+            motion::ease_out(start, 150., settings.animation_speed, settings.animations)
+        })
     }
 
     fn main(&self, v: &mut View, w: f64, h: f64) {
@@ -284,7 +343,21 @@ impl Page {
         };
         let title = v.c.line(v.font(22., 700), &name, None);
         let wrap = end - start < title.w + TALL + SPACE_MD + filters + reset;
-        v.c.glyph(style::glyph(glyph), 24., start + 12., middle, accent);
+        v.c.gradient(
+            [split + 1., 0., w - split - 1., TALL + 2. * SPACE_MD],
+            [0.; 4],
+            false,
+            &[
+                (0., style::alpha(accent, 0.11)),
+                (0.72, style::alpha(accent, 0.)),
+            ],
+        );
+        v.badge(
+            [start - SPACE_XS, middle - SMALL / 2., SMALL],
+            glyph,
+            accent,
+            false,
+        );
         v.text(
             &name,
             (22., 700),
@@ -326,21 +399,10 @@ impl Page {
             end = right;
         }
         let middle = y + TALL / 2.;
-        let advanced = self.store.on("shell.settings_show_advanced");
+        let (advanced, key) = (self.advanced(), super::store::path("shell.settings_show_advanced"));
         for (label, on, run) in [
-            (
-                "settings.window.filter-overridden",
-                self.changed_only,
-                Act::ChangedOnly,
-            ),
-            (
-                "settings.badges.advanced",
-                advanced,
-                super::controls::set(
-                    &super::store::path("shell.settings_show_advanced"),
-                    !advanced,
-                ),
-            ),
+            ("settings.window.filter-overridden", self.changed_only, Act::ChangedOnly),
+            ("settings.badges.advanced", advanced, super::controls::set(&key, !advanced)),
         ] {
             end -= v.toggle(end, middle, false, on, Some(act(run))) + SPACE_SM;
             let line = v.c.line(v.font(FONT_BODY, 400), tr(label), None);
@@ -349,12 +411,8 @@ impl Page {
                 hit.w += hit.x - end.round() as i32;
                 hit.x = end.round() as i32;
             }
-            v.c.write(
-                &line,
-                end,
-                middle - line.h / 2.,
-                settings.role("on_surface_variant"),
-            );
+            let ink = settings.role("on_surface_variant");
+            v.c.write(&line, end, middle - line.h / 2., ink);
             end -= SPACE_MD;
         }
         y += TALL + SPACE_MD;
@@ -390,8 +448,21 @@ impl Page {
             );
             y += rect[3] + SPACE_MD;
         }
+        if !self.searching() {
+            let mine = self.rows.iter().filter(|r| r.page == self.page);
+            let top = y + SPACE_XS;
+            let at = [start, top, right - start];
+            let end = if self.changed_only {
+                self.filtered(v, ONLY_CHANGED, "Show all", act(Act::ChangedOnly), at)
+            } else {
+                self.kept_back(v, mine, at)
+            };
+            y = if end > top { end } else { y };
+        }
         let tall = h - SPACE_LG - y;
-        self.content(v, [left, y, right - left, tall]);
+        v.c.transition(0.72 + 0.28 * self.progress(settings), || {
+            self.content(v, [left, y, right - left, tall]);
+        });
     }
 
     fn sidebar(&self, v: &mut View, area: Rect) {
@@ -402,7 +473,9 @@ impl Page {
             .nav
             .iter()
             .enumerate()
-            .filter(|(_, n)| n.level < 3 || n.page.split('/').next() == family);
+            .filter(|(_, n)| {
+                n.level < 3 || self.advanced() && n.page.split('/').next() == family
+            });
         let mut full = 6.;
         let reveal = self.reveal_page.take();
         for (i, item) in visible.clone() {
@@ -430,30 +503,18 @@ impl Page {
                     let line =
                         v.c.line(v.font(FONT_CAPTION, 700), &item.label, Some(w - 20.));
                     let top = SPACE_XS;
-                    v.c.write(&line, x + 10., y + top, settings.role("on_surface_variant"));
+                    v.c.write(&line, x + 10., y + top, settings.role("primary"));
                     y += top + line.h + SPACE_XS + 2.;
                     continue;
                 }
                 let rect = [x, y, w, SMALL];
                 let on = !self.searching() && item.page == self.page;
                 let hot = v.over(rect);
-                if on || hot {
-                    v.c.fill(
-                        rect,
-                        [settings.radius(8.); 4],
-                        style::alpha(settings.role("primary"), if on { 0.24 } else { 0.11 }),
-                    );
-                }
-                let ink = settings.role(if on { "primary" } else { "on_surface" });
+                let (ink, icon) = v.pick(rect, on, hot);
                 let (pad, size, gap, weight) = if item.level == 1 {
                     (10., 18., 6., if on { 700 } else { 500 })
                 } else {
                     (SPACE_LG, FONT_CAPTION, SPACE_XS, 400)
-                };
-                let icon = if on {
-                    ink
-                } else {
-                    settings.role("on_surface_variant")
                 };
                 v.c.glyph(
                     style::glyph(item.glyph),
@@ -836,17 +897,7 @@ impl Page {
                 }
                 at + pad
             },
-            |end| {
-                let round = [settings.radius(12.); 4];
-                c.fill(
-                    [x, y, w, end - y],
-                    round,
-                    style::alpha(settings.role("surface_variant"), 0.62),
-                );
-                if settings.shell.card_borders {
-                    c.border([x, y, w, end - y], round, 1., settings.role("outline"));
-                }
-            },
+            |end| view::card(c, settings, [x, y, w, end - y], 12., 0.68),
         )
     }
 

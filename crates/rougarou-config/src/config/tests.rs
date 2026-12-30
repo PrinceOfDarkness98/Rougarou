@@ -229,7 +229,7 @@ fn the_reference_config_parses_to_its_documented_values() {
     assert!(config.appearance.blur_enabled());
     assert_eq!(config.appearance.window_opacity(), 0.95);
     assert!(config.appearance.titlebars);
-    assert_eq!(config.appearance.titlebar_height, 24);
+    assert_eq!(config.appearance.titlebar_height, 28);
     assert_eq!(
         config.appearance.titlebar_color,
         [31.0 / 255.0, 31.0 / 255.0, 36.0 / 255.0, 1.0]
@@ -375,7 +375,7 @@ fn out_of_range_values_are_rejected_and_name_their_key() {
             .contains("corner_radius")
     );
 
-    let invalid_titlebar = EXAMPLE_CONFIG.edited("titlebar_height = 24", "titlebar_height = 12");
+    let invalid_titlebar = EXAMPLE_CONFIG.edited("titlebar_height = 28", "titlebar_height = 12");
     assert!(
         parse(&invalid_titlebar)
             .unwrap_err()
@@ -432,6 +432,17 @@ fn out_of_range_values_are_rejected_and_name_their_key() {
         parse(&slowed).unwrap().animations.duration,
         Duration::from_millis(450)
     );
+
+    // Workspaces follow the windows until they are set, and keep a time of their own.
+    let slide = |text: &str| parse(text).unwrap().animations.workspace_slide();
+    let quarter = Some(Duration::from_millis(250));
+    assert_eq!(slide("[animations]\nenabled = true\nslowdown = 3.0\n"), quarter);
+    assert_eq!(slide("[animations]\nenabled = false\n"), None);
+    assert_eq!(slide("[animations]\nworkspaces = true\n"), quarter);
+    assert_eq!(slide("[animations]\nenabled = true\nworkspaces = false\n"), None);
+    assert_eq!(slide("[animations]\nenabled = true\nworkspace_duration_ms = 0\n"), None);
+    assert!(parse("[animations]\nworkspace_duration_ms = 5001\n").is_err());
+    assert!(parse("[animations]\nworkspace_direction = \"diagonal\"\n").is_err());
 
     // Both switches independently disable their effect.
     let no_blur = EXAMPLE_CONFIG.edited("blur = true", "blur = false");
@@ -1325,6 +1336,11 @@ fn creates_default_without_overwriting() {
             .any(|(_, action)| *action == Action::ToggleMaximize)
     };
     assert!(maximizes(&first_run_config()) && !maximizes(FALLBACK_CONFIG));
+    // New windows get the look, and those of a config that is there already do not.
+    let look = parse(&first_run_config()).unwrap().appearance;
+    assert!(look.blur_enabled() && look.shadow_enabled() && look.gaps == 15);
+    assert!(!first_run_config().contains("built-in fallback"));
+    assert_eq!(parse(FALLBACK_CONFIG).unwrap().appearance.gaps, 4);
     // Every first-run key is the default of a shortcut Settings knows, and only a first run has them.
     let bound = |path: &Path| {
         let rows = shortcuts::Editor::read(path.into()).unwrap().rows;

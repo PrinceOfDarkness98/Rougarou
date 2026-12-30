@@ -309,6 +309,14 @@ impl Page {
             )
     }
 
+    /// Whether the dock whose settings are at `root` has moved into the bar.
+    fn docked(&self, root: &str) -> bool {
+        root.starts_with("dock")
+            && self
+                .store
+                .holds("~.enabled&~.in_bar", &catalog::root(root))
+    }
+
     /// The bar and the dock where they are. Returns what is left for windows.
     fn furnish(&self, v: &View, screen: Screen) -> Rect {
         let mut area = screen.area;
@@ -318,6 +326,7 @@ impl Page {
                 .get(&store::resolve("~.enabled", &catalog::root(&root)))
                 .and_then(|v| v.as_bool())
                 == Some(false)
+                || self.docked(&root)
             {
                 continue;
             }
@@ -466,11 +475,7 @@ impl Page {
             tall
         };
         let area = [x + SPACE_LG, y + SPACE_LG, w - 2. * SPACE_LG, tall];
-        v.c.fill(
-            [x, y, w, tall + 2. * SPACE_LG],
-            [v.settings.radius(14.); 4],
-            style::alpha(v.settings.role("surface_variant"), 0.4),
-        );
+        v.card([x, y, w, tall + 2. * SPACE_LG], 0.68);
         let said = match page.as_str() {
             "effects" => self.show_effects(v, area),
             "bar" | "dock" => self.show_edges(v, area),
@@ -588,12 +593,16 @@ impl Page {
             .or(self.outputs.first());
         let screen = self.monitor(v, area, output);
         let now = self.edge(&self.page);
+        let docked = self.docked(&self.page);
         let mut rest = screen.area;
         if dock {
             let root = self.bar_root();
-            rest = self.strip(v, screen, &root, &self.edge(&root), rest, false);
+            rest = self.strip(v, screen, &root, &self.edge(&root), rest, docked);
         }
-        let left = shrink(self.strip(v, screen, &self.page, &now, rest, true), 7.);
+        if !docked {
+            rest = self.strip(v, screen, &self.page, &now, rest, true);
+        }
+        let left = shrink(rest, 7.);
         let half = (left[2] - 7.) / 2.;
         self.window(v, [left[0], left[1], half, left[3]], false, 0.85);
         self.window(
@@ -602,6 +611,10 @@ impl Page {
             false,
             0.85,
         );
+        if docked {
+            return "The dock is in the bar. Drag the Dock widget on the Bar page to choose its place."
+                .into();
+        }
         let what = if dock { "dock" } else { "bar" };
         let mut said = format!("Click an edge of the screen to move the {what} there.");
         let [x, y, w, h] = screen.area;
@@ -1346,14 +1359,8 @@ impl Page {
             match app.and_then(|a| a.icon()) {
                 Some(icon) => v.c.picture(icon, spot[0], spot[1], 44., 1.),
                 None => {
-                    v.c.fill(spot, [settings.radius(10.); 4], style::alpha(accent, 0.16));
-                    v.c.glyph(
-                        style::glyph(super::super::defaults::KINDS[i].glyph),
-                        24.,
-                        spot[0] + 22.,
-                        middle,
-                        accent,
-                    );
+                    let glyph = super::super::defaults::KINDS[i].glyph;
+                    v.badge([spot[0], spot[1], 44.], glyph, accent, hot);
                 }
             }
             let (from, room) = (spot[0] + 44. + SPACE_MD, each - 44. - 3. * SPACE_MD - 20.);

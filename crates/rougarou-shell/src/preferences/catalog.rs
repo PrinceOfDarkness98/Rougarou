@@ -147,6 +147,8 @@ pub enum Control {
     Session,
     Idle,
     Filters,
+    /// What else the search of a Den can do.
+    Searches,
     Gesture,
     Lanes,
     Hook,
@@ -384,6 +386,7 @@ fn control(spec: &str, root: &[String]) -> Control {
         "session" => Control::Session,
         "idle" => Control::Idle,
         "filters" => Control::Filters,
+        "searches" => Control::Searches,
         "gesture" => Control::Gesture,
         "lanes" => Control::Lanes,
         "bar-presets" => Control::BarPresets,
@@ -476,7 +479,11 @@ pub fn navigation(store: &Store) -> Vec<Nav> {
     for (category, pages) in [
         (
             "look-and-feel",
-            &[("appearance", "palette"), ("effects", "sparkles")][..],
+            &[
+                ("appearance", "palette"),
+                ("effects", "sparkles"),
+                ("animations", "transition-right"),
+            ][..],
         ),
         (
             "desktop-shell",
@@ -1251,8 +1258,8 @@ pub const IDLE: &str = "bar.concave_edge_corners bar.contact_shadow dock.concave
 /// The same for the settings of bar widgets, by their kind; `*` stands for every kind.
 const WIDGET_IDLE: &str = "*.anchor *.scroll_repeat battery.device
     taskbar.empty_color taskbar.focused_color taskbar.focused_output_only taskbar.group_by_workspace taskbar.group_single_icon_per_app taskbar.hide_empty_workspaces
-    taskbar.minimal taskbar.occupied_color taskbar.pinned taskbar.pinned_opacity taskbar.show_running taskbar.show_window_title taskbar.show_workspace_label
-    taskbar.taskbar_max_width taskbar.urgent_color taskbar.window_title_max_width taskbar.workspace_group_capsule taskbar.workspace_group_content
+    taskbar.minimal taskbar.occupied_color taskbar.show_workspace_label
+    taskbar.urgent_color taskbar.workspace_group_capsule taskbar.workspace_group_content
     taskbar.workspace_label_placement tray.detached_panel tray.drawer tray.drawer_columns tray.drawer_item_size tray.match_adjacent_spacing tray.pinned
     volume.effects_profile_glyphs workspaces.label_source workspaces.max_label_chars workspaces.show_icons";
 
@@ -1339,6 +1346,33 @@ fn specs(kind: &str) -> impl Iterator<Item = &'static (&'static str, &'static st
         .chain(shared("common").filter(move |(_, line)| !last.contains(&key(line))))
 }
 
+/// Whether all kinds of widget have this setting, and this one does not have its own instead.
+pub fn common(kind: &str, key: &str) -> bool {
+    has("common", key) && !has(kind, key)
+}
+
+fn has(kind: &str, key: &str) -> bool {
+    let name = format!("~.{key}");
+    let mut rows = kinds().iter().filter(|k| k.id == kind).flat_map(|k| &k.rows);
+    rows.any(|(_, line)| line.split(' ').next() == Some(&name))
+}
+
+/// Whether this is about how a widget looks and not about what it does. Some kinds have a `style` that is not.
+pub fn looks(kind: &str, key: &str) -> bool {
+    let own = ["style", "underline", "underline_width", "color", "icon_color", "font_family", "font_weight", "font_scale"];
+    key == "look" || (own.contains(&key) || key.starts_with("capsule")) && !has(kind, key)
+}
+
+/// The setting of the bar that widgets follow where they have none of their own.
+pub fn shared<'a>(kind: &str, key: &'a str) -> Option<&'a str> {
+    match key {
+        "look" if specs(kind).any(|(_, line)| line.starts_with("~.look ")) => Some("widget_look"),
+        "capsule" | "show_tooltip" | "color" | "icon_color" | "font_family" | "font_weight"
+        | "capsule_radius" | "capsule_border_width" | "capsule_foreground" | "capsule_padding" => Some(key),
+        _ => None,
+    }
+}
+
 /// The built-in value of a widget's setting.
 pub fn widget_default(kind: &str, key: &str) -> Option<Value> {
     if (kind, key) == ("spacer", "interactive") {
@@ -1353,9 +1387,18 @@ pub fn widget_default(kind: &str, key: &str) -> Option<Value> {
         .remove("v")
 }
 
+/// The built-in values of all settings that are special to a kind of widget.
+pub fn widget_defaults(kind: &str) -> toml::Table {
+    let own = kinds().iter().filter(|k| k.id == kind).flat_map(|k| &k.rows);
+    own.filter_map(|(_, line)| line.split(' ').next()?.strip_prefix("~."))
+        .filter_map(|key| Some((key.into(), widget_default(kind, key)?)))
+        .collect()
+}
+
 /// What a widget's setting is called in its panel, where the bundled name takes some decoding.
 fn plain(kind: &str, key: &str) -> Option<&'static str> {
     Some(match key {
+        "display" if kind == "den" => return None,
         "display" if kind != "active_window" => "Names",
         "display" => "What to show",
         "display_mode" => "Symbol",
@@ -1396,6 +1439,8 @@ pub fn widget_rows(store: &Store, id: &str) -> Vec<Row> {
             let (spec, _) = line.rsplit_once('|').unwrap_or((line, ""));
             let mut row = row(spec, "widget", "widget", group, &root, "");
             row.idle = widget_idle(&kind, &row.path[2..].join("."));
+            // Without this one the button does nothing.
+            row.advanced &= kind != "custom_button" || row.path[2..].join(".") != "actions.left";
             if let Some(title) = plain(&kind, &row.path[2..].join(".")) {
                 row.title = title.into();
             }

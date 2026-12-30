@@ -21,6 +21,7 @@ mod generate;
 mod history;
 mod icons;
 mod idle;
+mod den;
 mod launcher;
 mod layouts;
 mod light;
@@ -49,6 +50,7 @@ mod shot;
 mod spectrum;
 mod style;
 mod switcher;
+mod taskbar;
 pub(crate) use rougarou_config::{
     config, dirs,
     process::{
@@ -164,6 +166,7 @@ pub fn cli(args: Vec<OsString>, host: Host) -> Result<()> {
             Ok(())
         }
         Some("check-password") if args.len() == 1 => lock::helper(),
+        Some("app-icon") if args.len() == 3 => apps::write_icon(&args[1], &args[2]),
         Some("--daemon" | "-d") if args.len() == 1 => {
             std::process::Command::new(std::env::current_exe()?)
                 .arg("shell")
@@ -187,6 +190,8 @@ enum Kind {
     Toast,
     Osd,
     Fade,
+    /// Covers a screen, unseen, to hold the menu of a window and to notice a click beside it.
+    Menu,
     /// A rounded screen corner and one that reacts to the pointer, clockwise from the top left.
     Corner(u8),
     Hot(u8),
@@ -302,6 +307,8 @@ struct Shell {
     extras: wayland::Extras,
     /// The output a bar gesture came from, for the panels it opens.
     target: Option<WlOutput>,
+    /// A window menu that waits for the surface it opens on.
+    window_menu: Option<Value>,
     /// Where on its output the bar was clicked, while the command bound to that click runs.
     click: Option<(f64, f64)>,
     inhibit: Option<preferences::Manager>,
@@ -463,6 +470,7 @@ fn run() -> Result<()> {
         selected: 0,
         clock: String::new(),
         menu: None,
+        window_menu: None,
         toasts: vec![],
         status,
         logout: false,
@@ -541,6 +549,9 @@ fn run() -> Result<()> {
             state.shelf_update();
             state.redraw_surfaces();
         }
+        if let Some(asked) = state.control.window_menu.take() {
+            state.ask_window_menu(asked);
+        }
         if let Some(answer) = state.control.geometry.take() {
             state.capture_windows(answer);
         }
@@ -612,6 +623,7 @@ fn run() -> Result<()> {
         state.poll_lock();
         state.poll_idle();
         state.poll_launcher();
+        state.poll_den();
         state.poll_pictures();
         state.poll_picker();
         state.poll_thumbs();
@@ -708,7 +720,7 @@ fn run() -> Result<()> {
         state.paint_popups()?;
         state.paint_lock()?;
         if let Some(w) = &mut state.preferences {
-            w.paint(&mut state.pool, &state.settings)?;
+            w.paint(&mut state.pool, &state.settings, &state.qh)?;
         }
     }
 }
@@ -802,7 +814,7 @@ impl Shell {
         // Caret blinking only needs ~260 ms cadence, not 60 ms.
         let blinking = matches!(
             self.panel.as_deref(),
-            Some("launcher" | "dmenu" | "bar" | "keyboard" | "clipboard" | auth::PANEL)
+            Some("launcher" | "den" | "dmenu" | "bar" | "keyboard" | "clipboard" | auth::PANEL)
         ) || self.center.prompt.is_some()
             || self
                 .preferences
@@ -965,6 +977,7 @@ impl Shell {
                     "clipboard" => clipboard::SIZE,
                     auth::PANEL => auth::SIZE,
                     "session" => session::size(&self.settings),
+                    "den" => self.status.den.options.as_ref()?.size(),
                     "launcher" | "dmenu" | "bar" | "keyboard" => {
                         launcher::size(&self.settings, panel)
                     }
@@ -1007,7 +1020,7 @@ impl Shell {
                 place.zone,
             ),
             // The rest cover the screen: the switchers and a capture.
-            Kind::Panel | Kind::Fade => (Layer::Overlay, Anchor::all(), 0, 0, -1),
+            Kind::Panel | Kind::Fade | Kind::Menu => (Layer::Overlay, Anchor::all(), 0, 0, -1),
             // Placed by whoever adds it, from the corner of the screen.
             Kind::Shelf => (Layer::Overlay, Anchor::TOP | Anchor::LEFT, 1, 1, -1),
             Kind::Corner(i) | Kind::Hot(i) => {
@@ -1052,6 +1065,14 @@ impl Shell {
             Kind::Panel if self.panel.as_deref() == Some("windows") => {
                 "rougarou-window-switcher".into()
             }
+            // The compositor closes one with this name on a click elsewhere.
+            Kind::Panel
+                if self.panel.as_deref() == Some("den")
+                    && self.status.den.options.as_ref().is_some_and(|o| !o.stay_open) =>
+            {
+                "rougarou-menu".into()
+            }
+            Kind::Menu => "rougarou-menu".into(),
             Kind::Panel => "rougarou-panel".into(),
             Kind::Shelf => "rougarou-shelf".into(),
             Kind::Toast => "rougarou-notification".into(),
@@ -1065,7 +1086,7 @@ impl Shell {
             placed.is_some()
                 || !matches!(
                     kind,
-                    Kind::Panel | Kind::Background | Kind::Desk | Kind::Fade | Kind::Corner(_) | Kind::Hot(_)
+                    Kind::Panel | Kind::Background | Kind::Desk | Kind::Fade | Kind::Menu | Kind::Corner(_) | Kind::Hot(_)
                 ),
             &self.qh,
         );
@@ -1087,7 +1108,7 @@ impl Shell {
             let [top, right, bottom, left] = place.margin;
             layer.set_margin(top, right, bottom, left);
         }
-        if kind == Kind::Panel {
+        if matches!(kind, Kind::Panel | Kind::Menu) {
             layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive)
         }
         layer.commit();
@@ -1135,7 +1156,10 @@ impl Shell {
         if self.settings.bar && self.settings.bars.get(&name).enabled {
             self.add(output.clone(), Kind::Bar);
         }
-        if self.settings.dock && self.settings.docks.get(&name).enabled {
+        if self.settings.dock
+            && self.settings.docks.get(&name).enabled
+            && !self.settings.dock_in_bar(&name)
+        {
             self.add(output.clone(), Kind::Dock);
         }
         self.corners(&output);
@@ -1362,9 +1386,10 @@ impl Shell {
                 continue;
             }
             let s = &self.surfaces[i];
-            if s.kind == Kind::Fade {
+            if matches!(s.kind, Kind::Fade | Kind::Menu) {
+                let fade = s.kind == Kind::Fade;
                 // One pixel, enlarged by the compositor.
-                let dark = self.darkness();
+                let dark = if fade { self.darkness() } else { 0. };
                 let (w, h) = if s.extra.viewport.is_some() {
                     (1, 1)
                 } else {
@@ -1378,13 +1403,15 @@ impl Shell {
                 }
                 let surface = s.layer.wl_surface();
                 // It must not take the pointer from what is below.
-                surface.set_input_region(
-                    Region::new(&self.compositor)
-                        .ok()
-                        .as_ref()
-                        .map(Region::wl_region),
-                );
-                if dark < 1. {
+                if fade {
+                    surface.set_input_region(
+                        Region::new(&self.compositor)
+                            .ok()
+                            .as_ref()
+                            .map(Region::wl_region),
+                    );
+                }
+                if fade && dark < 1. {
                     surface.frame(
     &self.qh,
     smithay_client_toolkit::compositor::FrameCallbackData(surface.clone()),
@@ -1392,6 +1419,9 @@ impl Shell {
                 }
                 s.extra.present(surface, s.size, 1., &buffer)?;
                 self.surfaces[i].dirty = false;
+                if !fade {
+                    self.open_window_menu();
+                }
                 continue;
             }
             let tab = self
@@ -1454,6 +1484,17 @@ impl Shell {
             let mut hits = vec![];
             let mut popup = None;
             Canvas::paint(data, w, h, scale, |c| {
+                c.skin.set(view::skin(
+                    &self.settings,
+                    match s.kind {
+                        Kind::Dock => "dock",
+                        Kind::Toast => "notifications",
+                        Kind::Osd => "osd",
+                        Kind::Panel if tab.is_some() => "control_center",
+                        Kind::Panel if matches!(self.panel.as_deref(), Some("launcher" | "den" | "dmenu" | "bar" | "keyboard")) => "launcher",
+                        _ => "popups",
+                    },
+                ));
                 if framed
                     && let (Some(panel), Some((place, ..))) = (self.panel.as_deref(), &s.place)
                 {
@@ -1476,8 +1517,12 @@ impl Shell {
                         return page
                             .draw(c, tab, place.body, s.pointer, &mut hits, opened, switched);
                     }
-                    let card = frame::card(&self.settings, edge);
-                    frame::chrome(c, &self.settings, place.body, edge, opacity, || {
+                    let dense = match &self.status.den.options {
+                        Some(o) if panel == "den" => o.menu_opacity.clamp(0., 1.),
+                        _ => 1.,
+                    };
+                    let card = frame::card(&self.settings, edge) * dense;
+                    frame::chrome(c, &self.settings, place.body, edge, (opacity, dense), || {
                         let v = &mut view::View {
                             c,
                             settings: &self.settings,
@@ -1487,7 +1532,7 @@ impl Shell {
                         match panel {
                             auth::PANEL => self.auth.draw(v, place.body),
                             "session" => self.session.draw(v, place.body),
-                            "launcher" | "dmenu" | "bar" | "keyboard" => launcher::View {
+                            "launcher" | "den" | "dmenu" | "bar" | "keyboard" => launcher::View {
                                 panel,
                                 apps: &self.apps,
                                 state: &self.snapshot,
@@ -1498,7 +1543,7 @@ impl Shell {
                                 opacity: card,
                                 pictures: &self.pictures,
                             }
-                            .draw(v, place.body),
+                            .draw(v, place.body, &mut motion),
                             _ => self.clip.draw(
                                 c,
                                 place.body,
@@ -1788,6 +1833,7 @@ impl Shell {
         self.trim_pool();
         self.clip = Default::default();
         self.session = Default::default();
+        self.status.den = Default::default();
         self.switcher = Default::default();
         self.picker = Default::default();
         self.thumbs.clear();
@@ -1809,7 +1855,7 @@ impl Shell {
         // Asked for a tab that is off: Home, with the sidebar of a single section.
         self.center_open(panel != "control-center" || !query.is_empty());
         self.panel = Some(panel.into());
-        self.query = if panel == "control-center" {
+        self.query = if matches!(panel, "control-center" | "den") {
             String::new()
         } else {
             query.into()
@@ -1819,10 +1865,17 @@ impl Shell {
         if panel == "clipboard" {
             self.clip_reset();
         }
-        if panel == "launcher" {
+        if matches!(panel, "launcher" | "den") {
             self.apps = App::reload(std::mem::take(&mut self.apps));
             self.status.launcher = launcher::Browser::open(&self.settings, &self.apps);
             self.launcher_typed();
+        }
+        let clicked = self.click;
+        if panel == "den" {
+            // What comes with it is the widget it belongs to.
+            let id = if query.is_empty() { den::first(&self.settings) } else { query.into() };
+            self.status.den = den::Menu::open(&self.settings, &id, &self.status.launcher);
+            self.click = self.den_button(&id, &out).or(clicked);
         }
         if panel == "windows" {
             self.switcher_open(&out);
@@ -1832,6 +1885,7 @@ impl Shell {
         }
         self.redraw();
         self.add(out, Kind::Panel);
+        self.click = clicked;
     }
     fn sample(&mut self) {
         let mut wanted = bar::wanted(&self.settings);
@@ -2169,6 +2223,12 @@ impl Shell {
                     self.open(target, &query, None);
                 }
             }
+            [verb @ ("panel-open"|"panel-toggle"),"den",rest @ ..] if rest.len() <= 1 => {
+                let id = rest.first().map_or_else(|| den::first(&self.settings), |id| (*id).into());
+                if bar::kind(&self.settings, &id) != "den" { return "error: that widget is not a Den".into(); }
+                if *verb == "panel-toggle" && self.panel.as_deref() == Some("den") && self.status.den.id == id { self.close(); }
+                else { self.open("den", &id, None); }
+            }
             ["window-switcher"] | ["window-switcher","hold"] => self.switch_windows(words.len() == 2),
             ["look-switcher"] => self.switch_saved("looks"),
             ["bar-switcher"] => self.switch_saved("bars"),
@@ -2185,8 +2245,12 @@ impl Shell {
                 // Until the new ones are ready, colours from the wallpaper stay.
                 if let Some(old) = coloured.filter(|_| self.settings.theme.colors().is_from_picture()) { (self.settings.palette, self.settings.palette_name) = old; }
                 self.go_offline();
-                if self.panel.as_deref()==Some("launcher") {
+                if self.browsing() {
                     self.status.launcher.configure(&self.settings,&self.apps);
+                    self.selected=0;
+                }
+                if self.panel.as_deref()==Some("den") {
+                    self.status.den.configure(&self.settings);
                     self.selected=0;
                 }
                 if picker::is(self.panel.as_deref()) { self.picker_load(); }
@@ -2217,6 +2281,7 @@ impl Shell {
                 *show=if cmd.ends_with("toggle"){!*show}else{cmd.ends_with("show")};
                 if *show{
                     for o in self.outputs.outputs().collect::<Vec<_>>(){
+                        if kind==Kind::Dock && self.settings.dock_in_bar(&output_name(&self.outputs,&o)){continue}
                         if !self.surfaces.iter().any(|s|s.output==o && s.kind==kind){self.add(o.clone(),kind);self.corners(&o)}
                     }
                     self.update_bars();

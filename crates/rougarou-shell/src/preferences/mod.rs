@@ -49,7 +49,7 @@ use wayland_client::{Proxy, protocol::wl_pointer::WlPointer};
 pub(super) type Manager = ZwpKeyboardShortcutsInhibitManagerV1;
 wayland_client::delegate_noop!(Shell: ignore Manager);
 
-pub use catalog::on_path;
+pub use catalog::{on_path, widget_defaults};
 pub use keys::{caps_width, draw_caps};
 
 pub struct Recording {
@@ -377,6 +377,7 @@ pub struct Page {
     scroll: f64,
     side: Cell<f64>,
     reveal_page: Cell<bool>,
+    switched: Option<Instant>,
     /// How far the page, the sidebar and the popup can scroll.
     limits: RefCell<[f64; 3]>,
     /// Where the choices below the keyboard map are, and how many are side by side.
@@ -584,6 +585,9 @@ impl Page {
         {
             self.asks.pop();
         }
+        if matches!(act, Act::Page(_) | Act::Tab(_)) {
+            self.switched = Some(Instant::now());
+        }
         match act {
             Act::Nothing => (),
             Act::Page(page) => self.go(&page),
@@ -607,8 +611,12 @@ impl Page {
             Act::Layer(mods) => self.layer = Some(mods),
             Act::Reveal(group, row) => self.reveal(group, row),
             Act::ChangedOnly => {
-                self.changed_only = !self.changed_only;
-                self.scroll = 0.;
+                if let Some(open) = self.asks.last_mut() {
+                    (open.changed, open.scroll) = (!open.changed, 0.);
+                } else {
+                    self.changed_only = !self.changed_only;
+                    self.scroll = 0.;
+                }
             }
             Act::Clear => {
                 self.query.clear();
@@ -885,6 +893,7 @@ impl Page {
                 let control = match list.last().map(String::as_str) {
                     Some("behavior") => Control::Idle,
                     Some("filter") => Control::Filters,
+                    Some("search_actions") => Control::Searches,
                     _ => Control::Session,
                 };
                 let table = match index {
@@ -1443,7 +1452,12 @@ impl Preferences {
         self.dirty = true;
     }
 
-    pub fn paint(&mut self, pool: &mut SlotPool, settings: &Settings) -> Result<()> {
+    pub fn paint(
+        &mut self,
+        pool: &mut SlotPool,
+        settings: &Settings,
+        qh: &QueueHandle<Shell>,
+    ) -> Result<()> {
         if !self.dirty || !self.configured {
             return Ok(());
         }
@@ -1455,6 +1469,15 @@ impl Preferences {
         }
         let (buffer, data) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
         let zoom = self.page.zoom();
+        let surface = self.window.wl_surface();
+        if self.page.progress(settings) < 1. {
+            surface.frame(
+                qh,
+                smithay_client_toolkit::compositor::FrameCallbackData(surface.clone()),
+            );
+        } else {
+            self.page.switched = None;
+        }
         let mut draw = |page: &Page, pointer| {
             let mut hits = vec![];
             Canvas::paint(data, w, h, self.scale * zoom, |c| {
@@ -1507,7 +1530,7 @@ impl Preferences {
             self.hits = draw(&self.page, self.pointer);
         }
         self.extra
-            .present(self.window.wl_surface(), self.size, self.scale, &buffer)?;
+            .present(surface, self.size, self.scale, &buffer)?;
         self.dirty = false;
         Ok(())
     }
@@ -1689,7 +1712,12 @@ impl Shell {
                 w.page.tabs.insert(page, group);
             }
         } else if let Some(group) = own.or(group.map(String::from)) {
-            w.page.reveal(group, None);
+            // What was asked for can be an advanced setting: a search shows those as well.
+            if w.page.rows.iter().any(|r| page::key(r) == group) && !w.page.shown().iter().any(|r| page::key(r) == group) {
+                w.page.query = group.split('|').next().unwrap_or_default().into();
+            } else {
+                w.page.reveal(group, None);
+            }
         }
     }
 
@@ -1879,6 +1907,8 @@ impl Shell {
                 ) else {
                     return;
                 };
+                // A surface may hold only one inhibitor, so the old one goes first.
+                w.page.recording = None;
                 w.page.recording = Some((
                     record,
                     Some(Recording::start(

@@ -1,5 +1,5 @@
 use super::{
-    draw::{Icon, g_free, g_object_unref},
+    draw::{Canvas, Icon, g_free, g_object_unref},
     icons,
 };
 use std::{
@@ -69,11 +69,44 @@ pub struct App {
     pub id: String,
     pub path: String,
     pub subtitle: String,
+    /// What kind of application it is, such as "Web Browser", and what it says about itself.
+    pub generic: String,
+    pub about: String,
     pub category: Option<usize>,
     startup_wm_class: Option<String>,
     icon_name: String,
     icon: OnceCell<Option<Icon>>,
     packaged: OnceCell<bool>,
+}
+
+/// Writes the icon of a window's application as `side` rows of `side` pixels, premultiplied RGBA. The compositor
+/// runs this as a program of its own, so no broken icon can take the session down.
+pub fn write_icon(side: &str, app_id: &str) -> super::Result<()> {
+    use std::io::Write;
+    let side: u16 = side.parse()?;
+    if !(1..=512).contains(&side) {
+        return Err("expected a size from 1 to 512".into());
+    }
+    let apps = App::all();
+    let loose;
+    let icon = match App::for_window(&apps, app_id).and_then(|i| apps[i].icon()) {
+        Some(icon) => icon,
+        None => {
+            loose = icons::load(app_id, app_id).ok_or("no icon")?;
+            &loose
+        }
+    };
+    let size = usize::from(side);
+    let mut pixels = vec![0; size * size * 4];
+    Canvas::paint(&mut pixels, side.into(), side.into(), 1, |c| {
+        c.picture(icon, 0., 0., side.into(), 1.);
+    });
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let [a, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
+        *pixel = [r, g, b, a];
+    }
+    std::io::stdout().write_all(&pixels)?;
+    Ok(())
 }
 
 impl Drop for App {
@@ -286,17 +319,20 @@ impl App {
                 CStr::from_ptr(display_name).to_string_lossy().into_owned()
             };
             let mut subtitle = String::new();
+            let (mut generic, mut about) = (String::new(), String::new());
             let mut path = id.clone();
             let mut category = None;
             let mut startup_wm_class = None;
             if g_type_check_instance_is_a(info, g_desktop_app_info_get_type()) != 0 {
-                let mut desc = g_desktop_app_info_get_generic_name(info);
-                if desc.is_null() {
-                    desc = g_app_info_get_description(info);
-                }
-                if !desc.is_null() {
-                    subtitle = CStr::from_ptr(desc).to_string_lossy().into_owned();
-                }
+                let text = |raw: *const c_char| {
+                    if raw.is_null() {
+                        return String::new();
+                    }
+                    CStr::from_ptr(raw).to_string_lossy().into_owned()
+                };
+                generic = text(g_desktop_app_info_get_generic_name(info));
+                about = text(g_app_info_get_description(info));
+                subtitle = if generic.is_empty() { &about } else { &generic }.clone();
                 let file = g_desktop_app_info_get_filename(info);
                 if !file.is_null() {
                     path = CStr::from_ptr(file).to_string_lossy().into_owned();
@@ -329,6 +365,8 @@ impl App {
                 path,
                 category,
                 subtitle,
+                generic,
+                about,
                 startup_wm_class,
                 icon_name,
                 icon: OnceCell::new(),
@@ -651,6 +689,8 @@ impl App {
             path: SHELL.into(),
             category: None,
             subtitle: String::new(),
+            generic: String::new(),
+            about: String::new(),
             startup_wm_class: None,
             icon_name: String::new(),
             icon: OnceCell::new(),
@@ -699,6 +739,8 @@ impl App {
             path: format!("/apps/{id}.desktop"),
             category: None,
             subtitle: String::new(),
+            generic: String::new(),
+            about: String::new(),
             startup_wm_class: None,
             icon_name: String::new(),
             icon: OnceCell::from(Icon::load(&super::settings::asset("rougarou.png"))),

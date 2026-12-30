@@ -318,12 +318,23 @@ pub fn section<T: serde::de::DeserializeOwned>(user: Option<&Value>, path: &str)
     values.try_into().map_err(io::Error::other)
 }
 
+/// Where colors come from for a user who chose a palette when that alone was enough.
+fn kept_source(user: &Value) -> Option<&'static str> {
+    let theme = user.get("theme")?;
+    (theme.get("source").is_none() && theme.get("builtin").is_some()).then_some("builtin")
+}
+
 /// The name of the built-in bar among the saved ones.
 const PRESET: &str = "Default";
 
 /// Every setting's built-in value, for the bars `user` names.
 pub fn defaults(user: &Value) -> Value {
     let mut doc = built_in().clone();
+    if let Some(source) = kept_source(user)
+        && let Some(theme) = doc.get_mut("theme").and_then(Value::as_table_mut)
+    {
+        theme.insert("source".into(), source.into());
+    }
     // The bar that comes with Rougarou, to go back to, until one is saved in its place.
     if user.get("bar_presets").and_then(|p| p.get(PRESET)).is_none()
         && let Some(bar) = bar_in(&doc, "bar.default")
@@ -382,7 +393,7 @@ pub fn export(full: bool) -> super::Result<String> {
     Ok(toml::to_string_pretty(&doc)?)
 }
 
-/// What a new installation looks like, together with the default wallpaper.
+/// The palette for when no other can be had.
 pub const DEFAULT_PALETTE: &str = "Tokyo-Night";
 
 impl Settings {
@@ -392,12 +403,7 @@ impl Settings {
     }
 
     pub fn load(path: Option<&Path>) -> io::Result<Self> {
-        let mut values = read_values(path)?;
-        if crate::config::editor::get(&values, "theme.builtin").is_none() {
-            crate::config::editor::set(&mut values, "theme.builtin", Some(DEFAULT_PALETTE.into()))
-                .map_err(|err| io::Error::other(err.to_string()))?;
-        }
-        let mut settings = Self::from_values(&values)?;
+        let mut settings = Self::from_values(&read_values(path)?)?;
         if path.is_none() {
             let themes_path = root("STATE", ".local/state")?.join("themes.json");
             let doc = match fs::read(&themes_path) {
@@ -413,7 +419,7 @@ impl Settings {
             };
             settings.themes = super::appearance::Themes::read(&doc);
             let untouched =
-                settings.wallpaper.is_none() && settings.palette_name == DEFAULT_PALETTE;
+                settings.wallpaper.is_none() && settings.theme.colors() == super::appearance::Colors::first();
             settings
                 .themes
                 .offer_default(untouched && doc["lastAppliedId"].is_null());
@@ -452,10 +458,10 @@ impl Settings {
             Some(Some("dark" | "auto")) | None => false,
             _ => return Err(io::Error::other("invalid theme.mode")),
         };
-        let theme: super::look::Theme = get("theme").map_or_else(
-            || Ok(Default::default()),
-            |v| v.clone().try_into().map_err(io::Error::other),
-        )?;
+        let mut theme: super::look::Theme = section(get("theme"), "theme")?;
+        if let Some(source) = kept_source(v) {
+            theme.source = source.into();
+        }
         // Colours taken from a picture come later, and a palette of the user's own can be gone.
         let own = Some(theme.colors())
             .filter(|c| c.source == "custom")
@@ -559,6 +565,7 @@ impl Settings {
             animation_speed: get("shell.animation.speed")
                 .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)))
                 .filter(|f| f.is_finite())
+                .or_else(|| built_in()["shell"]["animation"]["speed"].as_float())
                 .unwrap_or(1.)
                 .clamp(0.1, 4.),
             widgets: widgets.as_table().cloned().unwrap_or_default(),
@@ -769,6 +776,24 @@ fn black_and_contrast_move_only_what_they_should() {
     let bright = "theme.mode='light'";
     assert!(apart(&format!("{contrast}\n{bright}")) > apart(bright) + 2.);
     assert_eq!(role(contrast, "primary"), role("", "primary"));
+}
+
+impl Settings {
+    /// Whether the dock of an output has moved into its bar. Without a bar there it stays where it was.
+    pub fn dock_in_bar(&self, output: &str) -> bool {
+        let dock = self.docks.get(output);
+        dock.enabled && dock.in_bar && self.bars.get(output).enabled
+    }
+}
+
+#[test]
+fn the_dock_only_moves_to_a_bar_that_is_there() {
+    let moved = |text: &str| Settings::read(text).dock_in_bar("DP-1");
+    assert!(!moved(""));
+    assert!(moved("dock.in_bar=true"));
+    assert!(!moved("dock.in_bar=true\nbar.main.enabled=false"));
+    assert!(!moved("dock.in_bar=true\ndock.enabled=false"));
+    assert!(moved("dock.monitor.DP-1.in_bar=true") && !moved("dock.monitor.DP-2.in_bar=true"));
 }
 
 #[test]

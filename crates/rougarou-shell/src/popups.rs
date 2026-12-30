@@ -58,6 +58,46 @@ unsafe extern "C" {
         compile: i32,
         how: i32,
     ) -> i32;
+    fn g_regex_new(pattern: *const c_char, compile: i32, how: i32, error: *mut Ptr) -> Ptr;
+    fn g_regex_unref(regex: Ptr);
+    fn g_regex_match(regex: Ptr, text: *const c_char, how: i32, found: *mut Ptr) -> i32;
+    fn g_match_info_get_match_count(found: Ptr) -> i32;
+    fn g_match_info_fetch(found: Ptr, group: i32) -> *mut c_char;
+    fn g_match_info_free(found: Ptr);
+}
+
+type Ptr = *mut std::ffi::c_void;
+use std::ffi::c_char;
+
+/// What a regular expression finds in a text: all of it, then its groups. Nothing if it has a mistake.
+pub fn groups(pattern: &str, text: &str) -> Option<Vec<String>> {
+    let (pattern, text) = (CString::new(pattern).ok()?, CString::new(text).ok()?);
+    let null: Ptr = std::ptr::null_mut();
+    // SAFETY: the text outlives the match, what is fetched is ours to free, and so are the match and the expression.
+    unsafe {
+        let regex = g_regex_new(pattern.as_ptr(), 0, 0, null.cast());
+        if regex.is_null() {
+            return None;
+        }
+        let mut found: Ptr = null;
+        let any = g_regex_match(regex, text.as_ptr(), 0, &mut found) != 0;
+        let groups = any.then(|| {
+            (0..g_match_info_get_match_count(found))
+                .map(|i| {
+                    let raw = g_match_info_fetch(found, i);
+                    if raw.is_null() {
+                        return String::new();
+                    }
+                    let text = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+                    draw::g_free(raw.cast());
+                    text
+                })
+                .collect()
+        });
+        g_match_info_free(found);
+        g_regex_unref(regex);
+        groups
+    }
 }
 
 /// Whether a regular expression is found in a text, ignoring case. One with a mistake never is.
@@ -342,8 +382,11 @@ impl Toast {
                 }
                 if paint {
                     let rect = [from, at, wide, ACTION];
-                    v.lit(rect, color, i == 0, v.over(rect));
-                    c.write(&label, from + SPACE_MD, at + (ACTION - label.h) / 2., fg);
+                    let ink = match i {
+                        0 => v.face(rect, 10., (super::view::State::On, v.over(rect)), color).0,
+                        _ => v.lit(rect, color, false, v.over(rect)),
+                    };
+                    c.write(&label, from + SPACE_MD, at + (ACTION - label.h) / 2., ink);
                     v.hits
                         .push(bar::hit(rect, Action::Invoke(self.key, Some(i))));
                 }
@@ -507,6 +550,14 @@ fn osd_draw(c: &Canvas, settings: &Settings, shown: &Shown, size: (f64, f64), pa
         pointer: None,
         hits: &mut none,
     };
+    // The square is lit like what is switched on elsewhere.
+    let badge = |at @ [x, y, size]: [f64; 3], glyph: &str, color: u32, on: bool| {
+        if !on {
+            return v.badge(at, glyph, color, false);
+        }
+        let (_, tint) = v.face([x, y, size, size], size / 4., (super::view::State::On, false), color);
+        c.glyph(style::glyph(glyph), (size * 0.56).round(), x + size / 2., y + size / 2., tint);
+    };
     let (device, level) = match shown {
         Shown::Level(device, level) => (*device, level),
         Shown::Text {
@@ -522,7 +573,7 @@ fn osd_draw(c: &Canvas, settings: &Settings, shown: &Shown, size: (f64, f64), pa
                     glow(color);
                     let line = c.line(font(FONT_BODY, 700), text, Some(w - 3. * pad - SIDE));
                     let middle = full[1] + h / 2.;
-                    v.badge(
+                    badge(
                         [full[0] + pad, middle - SIDE / 2., SIDE],
                         glyph,
                         color,
@@ -591,7 +642,7 @@ fn osd_draw(c: &Canvas, settings: &Settings, shown: &Shown, size: (f64, f64), pa
             let r = [settings.radius(4.); 4];
             if vertical {
                 let cx = full[0] + w / 2.;
-                v.badge([cx - SIDE / 2., y + pad, SIDE], glyph, color, !level.muted);
+                badge([cx - SIDE / 2., y + pad, SIDE], glyph, color, !level.muted);
                 c.write(&value, cx - value.w / 2., y + h - pad - value.h, ink);
                 let (top, bottom) = (y + 2. * pad + SIDE, y + h - 2. * pad - value.h);
                 let long = bottom - top;
@@ -603,7 +654,7 @@ fn osd_draw(c: &Canvas, settings: &Settings, shown: &Shown, size: (f64, f64), pa
                 );
             } else {
                 let (left, right, middle) = (full[0] + pad, full[0] + w - pad, full[1] + h / 2.);
-                v.badge([left, middle - SIDE / 2., SIDE], glyph, color, !level.muted);
+                badge([left, middle - SIDE / 2., SIDE], glyph, color, !level.muted);
                 let from = left + SIDE + pad;
                 let name = match device {
                     Device::Speakers => "Volume",

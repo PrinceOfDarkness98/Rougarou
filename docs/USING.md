@@ -5,6 +5,7 @@
 Commands such as `rougarou msg settings-open` run in a terminal inside the desktop.
 
 - [Launcher](#launcher)
+- [Den](#den)
 - [Bar, dock and calendar](#bar-dock-and-calendar)
 - [Control Center](#control-center)
 - [Screenshots and drawing](#screenshots-and-drawing)
@@ -28,21 +29,33 @@ Settings › Launcher sets the character and word that ask for each kind of resu
 
 **Settings → Launcher** controls layout, pins, toolbar shortcuts and history. With **Track Usage** enabled (the default), application and wallpaper activations update `usage_counts.json` and `recently_used.json` in the shell state directory. Disabling frequency sorting still records launches. Disable **Track Usage** to stop reading and recording history.
 
+## Den
+
+Den is an applications menu that opens from its button in the bar. Add the **Den** widget under **Settings → Bar**. Everything about it is in the settings of that widget, so two of them can be set up differently. `rougarou msg panel-toggle den` opens it too, for a shortcut; put the name of a widget behind it to choose one of several.
+
+It shares favorites, history and search with the launcher. Right-click an application, or press **Shift+Enter**, to add it to the favorites. Recently Used stays empty while **Track Usage** is off in Settings → Launcher. **Tab** goes to the next category. A click on another window closes the menu unless **Stay Open** is on. Buttons that end the session ask first, and go ahead after a minute without an answer.
+
+**Search actions** run a command with what you type after a pattern: `?wolves` searches the web, `!w wolves` Wikipedia, `#ls` opens a man page, `-notes` looks for files in your home folder, `!htop` runs in a terminal. Add your own under **More**. In the command `%s` is the text and `%u` the text for a web address. With a regular expression, `\0` is all that matched and `\1` to `\9` are its groups. `%s` and the groups are quoted already, so do not put quotes around them.
+
 ## Bar, dock and calendar
 
 Select a workspace number to switch. The dock combines pins and matching running apps. Clicking an app cycles through its windows, or minimizes its only focused window. Drag a pin along the dock to move it. Right-click a dock app for its pin, windows and extra actions. Right-click a tray icon for its menu. Rest the pointer on a widget or dock app for a tooltip. `rougarou msg window-switcher` lists all windows. A user-writable build receives blank titles and app IDs by design. Those windows have numbered buttons and cannot be matched to pins.
 
+**Settings → Dock → Dock to Bar** moves the dock into the bar, with its pins, open apps and launcher button. It shows up as the **Dock** widget under **Settings → Bar**, where you can drag it to another place; taking it off the bar brings the dock back. With the switch off, add that widget yourself to have both, with the same pins. Its icons follow the bar's height unless you turn that off in the widget and choose a size. Pins are moved by dragging on the dock only. On a monitor whose bar is off, the dock stays a dock.
+
+The **Taskbar** widget lists open and minimized windows, oldest first. Pins are for the dock. In its settings you can show titles, combine the windows of an app into one icon, sort them another way, choose which windows are left out, and set what a click, a click on combined windows and the middle button do. Right-click a window to minimize or close it.
+
 The default bar shows selected readings. The bar hides readings when space is limited. Wi-Fi and Bluetooth switches talk to NetworkManager and BlueZ directly. The network widget names the network you are on and shows a shield while a VPN is up; the Bluetooth widget can name the connected device. Both follow changes as they happen.
 
-Long titles in the media and active window widgets can scroll, always or while you point at them (**Title Scroll**). The media widget can also fill up as the song plays and turn its album art.
+Long titles in the media and active window widgets can scroll, always or while you point at them (**Title Scroll**, an advanced setting). The media widget can also fill up as the song plays and turn its album art.
 
 Widgets grouped in **Settings > Bar** share one capsule with its own colors, border and spacing. With **Accordion** on, it shows only its first widget until you point at it.
 
 **Settings → Bar** controls visibility, placement, widget lists and styles, reserved space, layer and auto-hide. Move the pointer to the configured edge to reveal a hidden bar. Smart mode hides it on occupied workspaces. The shell uses `[bar.default]` or, if absent, `[bar.main]`. Workspace alerts use the displayed numbers starting at 1 and clear when you return.
 
-The gear on a widget in **Settings → Bar** opens its own panel, where the choices are drawn with the widget itself, on made-up readings: the clock shows its formats and the time around the world, the system monitor its gauges, the spacer the gap you drag. Click a picture to choose it. Each panel has three tabs: **Basics** for what the widget shows, **Look** for its style, colors, icon and sizes, and **More** for what you seldom need, such as when it hides, moving it to another part of the bar and resetting it. Options that do nothing yet are left out. The battery can show the time left or the watts, notifications a count instead of a dot, the keyboard layout a short code, and a spacer a line or a dot. With **Advanced** on, the finer settings that all widgets share (fonts, capsule, clicks) are folded away under **More**.
+The gear on a widget in **Settings → Bar** opens its own panel, where the choices are drawn with the widget itself, on made-up readings: the clock shows its formats and the time around the world, the system monitor its gauges, the spacer the gap you drag. Click a picture to choose it. Each panel has up to three tabs: **Basics** for what the widget shows, **Look** for its style, colors, icon and sizes, and **More** for what you seldom need, such as when it hides, moving it to another part of the bar and resetting it. Options that do nothing yet are left out. The battery can show the time left or the watts, notifications a count instead of a dot, the keyboard layout a short code, and a spacer a line or a dot. How all widgets look is set once, under **Widget Defaults**: their style, colors, spacing and text, and whether they are drawn or plain icons. A widget follows that until you give it a look of its own. Its panel then says **Has its own look**, and **Follow the bar** takes that back. Styles and colors for one widget, and the finer settings that all widgets share (fonts, capsule, clicks), are advanced settings.
 
-**Settings → Bar → Widget Style** sets how all widgets on the bar look: None, Capsule, Tint, Outline, Underline, Raised, Glass or Solid. A widget can have a style of its own in its panel, and **Use for the whole bar** there makes that style the bar’s. Many widgets draw what they show, such as a clock face with the time or a ring with the battery of your headphones. **Picture → Plain Icon** in a widget’s panel brings the simple icon back.
+**Settings → Bar → Widget Defaults** sets how all widgets on the bar look: None, Capsule, Tint, Outline, Underline, Raised, Glass or Solid. A widget can have a style of its own in its panel, and **Use for the whole bar** there makes that style the bar’s. Many widgets draw what they show, such as a clock face with the time or a ring with the battery of your headphones. **Picture → Plain Icon** there brings the simple icons back.
 
 The **Audio Visualizer** widget moves with what the speakers play. It listens with `pw-record` while a media player says it is playing, and hides the rest of the time unless **Show When Idle** is on.
 
@@ -113,7 +126,9 @@ Click a card to open the scratchpad. Point at it for the pencil (its settings), 
 
 **Windows you dragged there** are marked **Temporary** and are gone from the shelf once closed. The pin keeps one as a real scratchpad without restarting it. The arrow puts it back on your workspace. There is room for nine.
 
-**If a card says "Its window has another ID"**, the app started but Rougarou didn't recognize its window. Click that line and pick the right window.
+Only the window a scratchpad starts goes into it. Other windows of the same app stay on your workspaces.
+
+**If a card says "No new window came"**, the app either opened a window Rougarou didn't recognize, or only runs once and showed the window it already had. Click that line and pick the window to use.
 
 ### Size, place and the rest
 
@@ -121,7 +136,7 @@ Click a card to open the scratchpad. Point at it for the pencil (its settings), 
 
 If you move or resize the real window with the mouse, it stays that way until you change its size or place in Settings, or press **Reset** there.
 
-The shelf can also go along the left, top or bottom: Settings › Windows & Workspaces › **Scratchpad shelf**.
+The shelf can also go along the left, top or bottom: Settings › Windows & Workspaces › **Scratchpad shelf**, an advanced setting.
 
 ## Themes and wallpaper
 
@@ -129,17 +144,17 @@ The shelf can also go along the left, top or bottom: Settings › Windows & Work
 
 Everything about the look is on one page: **Settings › Themes & Wallpaper**. A right-click on the bar button, the launcher, Control Center, and `rougarou msg panel-open themes` or `panel-open wallpaper` all lead there.
 
-Your monitors are at the top, as they stand on your desk. **Point at anything below to try it on. Nothing changes until you click.** The arrow next to **Save this look** takes back the last change. The colored bars copy their color code when clicked.
+Your monitors are at the top, as they stand on your desk. **Point at anything below to try it on. Nothing changes until you click.** The arrow next to **Save this look** takes back the last change. Click a color in the strip beside them to copy its code.
 
 **A picture for each monitor:** click a monitor at the top, then a picture. Click the monitor again to go back to all of them.
 
 | Tab | What you do there |
 |---|---|
-| **Looks** | Use a saved look. The dots on a card rename, update or move it. The bin asks twice. |
-| **Colors** | Choose a palette, take colors **from your wallpaper**, or make your own |
-| **Wallpapers** | Browse your folders. The star keeps favorites, together with the colors they had. The gear has the folder, fit, transitions and slideshow. |
+| **Looks** | Use a saved look. Each card shows its picture and says which colors and mode it has. The dots on a card rename, update or move it. The bin asks twice. |
+| **Colors** | Choose a palette, take colors **from your wallpaper** (the cards with a picture icon), or make your own. Each card is painted in its own colors. |
+| **Wallpapers** | Browse your folders. The star keeps favorites, together with the colors they had. The gear has the folder, fit and slideshow. Transitions are under **Settings › Animations**. |
 | **Apps** | Choose which other apps get the same colors |
-| **More** | Fonts, corners, borders, motion, icons and accessibility |
+| **More** | Fonts, corners, borders, icons and accessibility |
 
 ### Saved looks
 
@@ -165,11 +180,11 @@ If the bar you have now isn't saved, using another one asks first. The undo arro
 
 **New theme** starts from the colors on screen. The pencil on a card starts from that one. The bundled palettes themselves never change: you edit a copy. A theme has dark and light colors, and text that's hard to read gets a warning with a **Fix** button. Your themes are saved in `~/.config/rougarou/shell/palettes/`.
 
-**From wallpaper** has three styles: balanced, vivid and muted. The colors follow when the picture changes. With several monitors, you choose whose picture leads.
+Colors from your wallpaper come in three styles: **Balanced**, **Vivid** and **Muted**. A new install starts with Vivid. The colors follow when the picture changes. With several monitors, you choose whose picture leads.
 
 ### Window colors
 
-The focus ring, the borders of the other windows, titlebars and the overview backdrop follow the theme. **Unfocused window borders** under **Effects**, Windows turns the borders of the other windows off. For a focus ring of your own, choose **Focus ring color** under **More**, Borders. Colors you set in `config.toml` are kept.
+The focus ring, the borders of the other windows, titlebars and the overview backdrop follow the theme. **Unfocused window borders** under **Effects**, Windows turns the borders of the other windows off. For a focus ring of your own, choose **Focus ring color** under **More**, Borders. Both are advanced settings. Colors you set in `config.toml` are kept.
 
 ### Colors for other apps
 
@@ -207,9 +222,24 @@ You are reminded 10 minutes before an event, and at 09:00 of what takes the whol
 
 Use the gear in the bar or Control Center or run `rougarou msg settings-open` inside the desktop. Settings opens as an ordinary managed window, so a scrolling or tiling layout places it like any other. Drag its header to move it when it floats.
 
-The sidebar lists the pages: Themes & Wallpaper, Effects, the bar, Dock, Desktop, Launcher, Panels, Windows & Workspaces, Scratchpads, Displays, Keyboard & Shortcuts, Notifications, Power & Session, Lock & Privacy, Screenshots, Calendar & Location, Audio & Media, System and Monitoring & Hooks. Type anywhere to search all of them. **Advanced** shows the less common settings and **Overridden** only those you changed. A changed setting has an **Override** badge and a **Reset** button. Escape closes a popup or clears the search before it closes the window. Hardware changes can outlast the session.
+The sidebar lists the pages: Themes & Wallpaper, Effects, Animations, the bar, Dock, Desktop, Launcher, Panels, Windows & Workspaces, Scratchpads, Displays, Keyboard & Shortcuts, Notifications, Power & Session, Lock & Privacy, Screenshots, Calendar & Location, Audio & Media, System and Monitoring & Hooks. Type anywhere to search all of them. The less common settings are hidden until you turn on **Advanced** at the top of any page. Searching finds them either way, and a page says so when a hidden setting was changed. **Overridden** shows only what you changed. A changed setting has an **Override** badge and a **Reset** button. Escape closes a popup or clears the search before it closes the window. Hardware changes can outlast the session.
+
+The bar sets the look of the rest. What is selected, hovered or switched on in Settings, the Control Center, the launcher, the dock, menus, notifications and the volume display is drawn in the default style of the first bar, even while that bar is off. A style for one monitor only changes the bar there. With advanced settings on, Themes & Wallpaper → **More** → **Highlights** gives any of these a style of its own; **Follow the Bar** takes it back.
 
 **Settings are cards, a tab for each group.** Point at one, or move to it with Tab, to read what it does. `rougarou msg settings-open "dock shape"` opens a page at a group.
+
+### Animations
+
+**Settings › Animations** has a tab for each kind, and none of them changes another:
+
+| Tab | What it animates |
+|---|---|
+| **Workspaces** | Switching slides one workspace out and the next one in. **Horizontal** brings the next one in from the right, **Vertical** from below. |
+| **Windows** | Windows that move or open, scratchpads and the overview |
+| **Shell** | Panels, menus, notifications, the bar and the dock |
+| **Wallpaper** | The effects for changing pictures. With none picked, the picture changes at once. |
+
+How long each takes is an advanced setting.
 
 ### Keyboard & Shortcuts
 
@@ -217,13 +247,21 @@ Open **Settings → Keyboard & Shortcuts** or run `rougarou msg settings-open ro
 
 ### Maximizing a window
 
-**Super+M** on a new install, or **Maximize window** in Settings › Keyboard & Shortcuts, fills the screen with a window but leaves the bar and dock in view. Press it again to put the window back. The maximize button of an app does the same.
+**Super+M** on a new install, or **Maximize window** in Settings › Keyboard & Shortcuts, fills the screen with a window but leaves the bar in view, and the dock if it reserves space. Press it again to put the window back. The maximize button of an app does the same.
 
 In a tiled layout the other windows hide meanwhile. Moving to one of them, or opening a new one, puts the maximized window back in its place. An app that asks to be maximized while it starts is tiled as usual.
 
 Older configs keep their keys, so there you set one yourself.
 
+### Floating windows
+
+Drag any edge or corner of a floating window to resize it. The pointer turns into an arrow where you can grab, just outside the window or right on its edge. This works in every layout, for dialogs and scratchpads too. A maximized window has to be put back first.
+
+You can move a window partly off the sides or the bottom of the screen. Dropped between two monitors, it moves fully onto the one with the pointer.
+
 ### Floating layout
+
+Double-click a titlebar, or use its middle button, to maximize the window and to put it back. Right-click it for a menu with everything you can do with the window, such as floating it or opening another one of the app.
 
 Drag a window to a side, a corner or the top of the screen to snap it, or use the `swap_*` bindings. `rougarou msg rougarou-layout floating` switches to it.
 

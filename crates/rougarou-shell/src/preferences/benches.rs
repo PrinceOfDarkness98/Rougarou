@@ -143,7 +143,7 @@ fn moment(what: &str) -> Moment {
     let mut windows = json!([
         {"id": 1, "title": "Field notes", "app_id": "", "output": SAMPLE, "workspace": 0, "focused": true},
         {"id": 2, "title": "Music", "app_id": "", "output": SAMPLE, "workspace": 0, "focused": false},
-        {"id": 3, "title": "Mail", "app_id": "", "output": SAMPLE, "workspace": 1, "focused": false}]);
+        {"id": 3, "title": "Mail", "app_id": "", "output": SAMPLE, "workspace": 1, "focused": false, "minimized": true}]);
     let mut out = Moment {
         night: true,
         light: false,
@@ -188,6 +188,11 @@ fn moment(what: &str) -> Moment {
             }
         }
         "no window" => windows = json!([]),
+        "one app" => {
+            for i in 0..3 {
+                windows[i]["app_id"] = "app".into();
+            }
+        }
         "light" => out.light = true,
         "side" => out.side = true,
         _ => (),
@@ -253,9 +258,15 @@ pub fn section(kind: &str, row: &Row) -> usize {
     {
         return BASICS;
     }
-    // What all widgets have in common.
-    if row.advanced {
+    if catalog::common(kind, &key) {
         return MORE;
+    }
+    if kind == "den" {
+        return match row.group.as_str() {
+            "den.button" | "den.list" => BASICS,
+            "den.layout" => LOOK,
+            _ => MORE,
+        };
     }
     match (kind, key.as_str()) {
         // For these it is what they are about.
@@ -278,6 +289,7 @@ pub fn section(kind: &str, row: &Row) -> usize {
             | "custom_image_colorize"
             | "glyph_position"
             | "icon_size"
+            | "follow_bar_height"
             | "art_size"
             | "icon_scale"
             | "item_spacing"
@@ -426,6 +438,8 @@ impl Page {
         options.remove("enabled");
         let mut base = v.settings.clone();
         (base.weather.enabled, base.auto_locate) = (true, true);
+        // There are no pins here, only windows.
+        base.docks = super::super::look::dock(None).expect("built-in settings");
         let size = (base.bars.base.scale, base.bars.base.thickness);
         Bench {
             page: self,
@@ -461,7 +475,7 @@ impl Page {
         let (place, end) = grid(at, bar::STYLES.len(), 170., 104.);
         for (i, style) in bar::STYLES.into_iter().enumerate() {
             let rect @ [x, y, w, h] = place(i);
-            v.slab(rect, style == now, v.over(rect));
+            let lit = v.slab(rect, style == now, v.over(rect));
             let foot = v.height(FONT_CAPTION) + 12.;
             let piece = [x + 8., y + 8., w - 16., h - foot - 10.];
             shown[0].scene(v, piece);
@@ -474,12 +488,11 @@ impl Page {
                 bench.sample(v, &moment(""), &over, inner(spot, 3.), 1.);
             }
             let label = format!("settings.widgets.options.style-{style}");
-            let ink = if style == now {
-                "on_surface"
+            let ink = if style == now || v.over(rect) {
+                lit
             } else {
-                "on_surface_variant"
+                v.settings.role("on_surface_variant")
             };
-            let ink = v.settings.role(ink);
             let foot = [x + w / 2., y + h - foot / 2. - 1., w - 16.];
             middle(v, tr(&label), (FONT_CAPTION, 700), foot, ink);
             // Only capsules have the colours and the outline that are set below.
@@ -498,6 +511,7 @@ impl<'a> Bench<'a> {
     fn row(&self, name: &str) -> Option<&'a Row> {
         self.any(name)
             .filter(|row| section(&self.kind, row) == self.part)
+            .filter(|row| !row.advanced || self.page.advanced())
     }
 
     /// A setting while it applies, for the picture at the top, which all parts have.
@@ -560,7 +574,11 @@ impl<'a> Bench<'a> {
         } else {
             super::super::look::Edge::Top
         };
-        (settings.night, settings.light) = ([m.night, false], m.light);
+        settings.night = [m.night, false];
+        // Only this one shows the mode itself. The others are drawn in the colors that are used now.
+        if self.kind == "theme_mode" {
+            settings.light = m.light;
+        }
         let mut k = k;
         // One that is too long is shown smaller.
         for last in [false, true] {
@@ -629,15 +647,15 @@ impl<'a> Bench<'a> {
         run: Act,
         picture: &dyn Fn(&View, Rect),
     ) {
-        v.slab(rect, lit, v.over(rect));
+        let ink = v.slab(rect, lit, v.over(rect));
         self.mark(rect, row);
         let foot = v.height(FONT_CAPTION) + 10.;
         picture(v, [x + 8., y + 8., w - 16., h - foot - 12.]);
-        let ink = v.settings.role(if lit {
-            "on_surface"
+        let ink = if lit || v.over(rect) {
+            ink
         } else {
-            "on_surface_variant"
-        });
+            v.settings.role("on_surface_variant")
+        };
         let at = [x + w / 2., y + h - foot / 2. - 2., w - 16.];
         middle(v, label, (FONT_CAPTION, 700), at, ink);
         if undo {
@@ -825,7 +843,11 @@ impl<'a> Bench<'a> {
         let outline = v.settings.role("outline");
         v.c.fill([x + PAD, track - 2., room, 4.], [2.; 4], outline);
         v.c.fill([x + PAD, track - 2., room * part, 4.], [2.; 4], accent);
-        disc(v, x + PAD + 6. + (room - 12.) * part, track, 6., accent);
+        let knob = x + PAD + 6. + (room - 12.) * part;
+        if v.over(rect) {
+            disc(v, knob, track, 10., style::alpha(accent, 0.2));
+        }
+        disc(v, knob, track, 6., accent);
         v.hits.push(bar::hit(
             rect,
             act(Act::Slide(Slide {
@@ -885,7 +907,7 @@ impl<'a> Bench<'a> {
             };
             let now = self.word(name);
             let color = v.settings.spec(&now);
-            v.lit(
+            let ink = v.lit(
                 rect,
                 color.unwrap_or(v.settings.role("outline")),
                 color.is_some(),
@@ -907,14 +929,13 @@ impl<'a> Bench<'a> {
             );
             let left = x + PAD + 34. + SPACE_MD;
             let room = x + w - left - PAD - if self.page.changed(row) { 24. } else { 0. };
-            let ink = v.settings.role("on_surface");
             v.text(&row.title, (FONT_CAPTION, 700), left, cy - 9., room, ink);
             let label = if now.is_empty() {
                 none.unwrap_or("As on the bar")
             } else {
                 &now
             };
-            let quiet = v.settings.role("on_surface_variant");
+            let quiet = if color.is_some() { ink } else { v.settings.role("on_surface_variant") };
             v.text(label, (FONT_MINI, 400), left, cy + 10., room, quiet);
             self.page.undo(v, row, x + w - 4., y + 4., 26.);
             let ask = self.page.colors(v, rect, &row.path, none);
@@ -1019,10 +1040,8 @@ impl<'a> Bench<'a> {
         for (i, icon) in shown.iter().enumerate() {
             let rect = place(i);
             let lit = *icon == now && !pictured;
-            v.slab(rect, lit, v.over(rect));
-            let ink = v
-                .settings
-                .role(if lit { "primary" } else { "on_surface_variant" });
+            let ink = v.slab(rect, lit, v.over(rect));
+            let ink = if lit { ink } else { v.settings.role("on_surface_variant") };
             v.c.glyph(
                 style::glyph(icon),
                 22.,
@@ -1242,6 +1261,7 @@ impl<'a> Bench<'a> {
             "network" => self.network(v, at),
             "notifications" => self.bell(v, at),
             "power_profile" => self.profile(v, at),
+            "dock" => self.dock(v, at),
             "drives" => self.drives(v, at),
             "privacy" => self.privacy(v, at),
             "spacer" => self.spacer(v, at),
@@ -1253,7 +1273,7 @@ impl<'a> Bench<'a> {
             "volume" => self.volume(v, at),
             "weather" => self.weather(v, at),
             "workspaces" => self.workspaces(v, at),
-            "control-center" | "clipboard" | "launcher" | "screenshot" | "session" | "settings"
+            "control-center" | "clipboard" | "den" | "launcher" | "screenshot" | "session" | "settings"
             | "themes" | "wallpaper" => self.opener(v, at),
             // One that this shell does not know.
             _ => return None,
@@ -1586,8 +1606,7 @@ impl<'a> Bench<'a> {
             for (n, i) in shown.into_iter().enumerate() {
                 let rect @ [left, top, wide, high] = place(n);
                 let lit = chosen.unwrap_or(faces.len()) == i;
-                v.slab(rect, lit, v.over(rect));
-                let ink = v.settings.role(if lit { "primary" } else { "on_surface" });
+                let ink = v.slab(rect, lit, v.over(rect));
                 let (shown, run) = match faces.get(i) {
                     Some(face) => (
                         style::time_in(&face.replace("\\n", "\n"), &zone),
@@ -2497,10 +2516,8 @@ impl<'a> Bench<'a> {
             let (place, end) = grid([x, y, w], ALL.len(), 110., 64.);
             for (i, (group, glyph, stats)) in ALL.into_iter().enumerate() {
                 let (rect, lit) = (place(i), i == open);
-                v.slab(rect, lit, v.over(rect));
-                let ink = v
-                    .settings
-                    .role(if lit { "primary" } else { "on_surface_variant" });
+                let ink = v.slab(rect, lit, v.over(rect));
+                let ink = if lit { ink } else { v.settings.role("on_surface_variant") };
                 let cx = rect[0] + rect[2] / 2.;
                 v.c.glyph(style::glyph(glyph), 22., cx, rect[1] + 23., ink);
                 let at = [cx, rect[1] + 48., rect[2] - 12.];
@@ -2514,7 +2531,7 @@ impl<'a> Bench<'a> {
             for (i, (stat, name)) in stats.iter().enumerate() {
                 let rect @ [left, y, each, _] = place(i);
                 let lit = now == *stat;
-                v.slab(rect, lit, v.over(rect));
+                let ink = v.slab(rect, lit, v.over(rect));
                 let (glyph, said, level) = bar::gauge(&m.status, stat);
                 // Traffic has no end to be measured against.
                 let level = match *stat {
@@ -2526,11 +2543,10 @@ impl<'a> Bench<'a> {
                 let role = |name| v.settings.role(name);
                 v.c.ring(cx, cy, 19., 4., 1., style::alpha(role("outline"), 0.8));
                 v.c.ring(cx, cy, 19., 4., level, role("primary"));
-                v.c.glyph(style::glyph(glyph), 15., cx, cy, role("on_surface"));
+                v.c.glyph(style::glyph(glyph), 15., cx, cy, ink);
                 let (left, room) = (left + 54., each - 60.);
-                let ink = role("on_surface");
                 v.text(name, (FONT_CAPTION, 700), left, cy - 9., room, ink);
-                let quiet = role("on_surface_variant");
+                let quiet = if lit { ink } else { role("on_surface_variant") };
                 v.text(&said, (FONT_MINI, 400), left, cy + 10., room, quiet);
                 v.hits.push(bar::hit(rect, act(set(&row.path, *stat))));
             }
@@ -2604,6 +2620,17 @@ impl<'a> Bench<'a> {
         self.gallery(v, "glyph", fallback, &icons, [x, y, w])
     }
 
+    /// The dock on a piece of the bar, as large and as far apart as it is there.
+    fn dock(&self, v: &mut View, [x, y, w]: [f64; 3]) -> f64 {
+        self.scene(v, [x, y, w, HERO]);
+        self.on_bar(v, "", [x + 12., y + HERO / 2. - 23., w - 24., 46.], 1.4);
+        let y = y + HERO + GAP;
+        let y = self.flips(v, &[part("follow_bar_height", "")], [x, y, w], (170., 88.));
+        self.scrubs(v, &["icon_size", "item_spacing"], [x, y, w], (240., 100.), &|v, _, rect, _| {
+            self.sample(v, &moment(""), &[], rect, 1.2);
+        })
+    }
+
     /// Windows in a row, as solid, as large and as far apart as they are on the bar.
     fn taskbar(&self, v: &mut View, [x, y, w]: [f64; 3]) -> f64 {
         self.scene(v, [x, y, w, HERO]);
@@ -2643,6 +2670,9 @@ impl<'a> Bench<'a> {
         y = self.flips(
             v,
             &[
+                part("show_window_title", ""),
+                part("group_apps", "one app"),
+                part("follow_bar_height", ""),
                 part("show_active_indicator", ""),
                 part("only_active_workspace", ""),
                 Flip {
@@ -3020,15 +3050,13 @@ impl<'a> Bench<'a> {
                 v.text("files", (FONT_BODY, 500), ax + 48., ay + 29., aw - 80., ink);
                 for (i, glyph) in ["folder", "file-text", "world"].into_iter().enumerate() {
                     let top = ay + 56. + 27. * i as f64;
-                    if i == 0 {
-                        v.pick([ax + 12., top, aw - 24., 26.], true, false);
-                    }
+                    let (_, tint) = v.pick([ax + 12., top, aw - 24., 26.], i == 0, false);
                     v.c.glyph(
                         style::glyph(glyph),
                         16.,
                         ax + 32.,
                         top + 13.,
-                        if i == 0 { accent } else { quiet },
+                        tint,
                     );
                     bar(
                         ax + 50.,
@@ -3052,6 +3080,43 @@ impl<'a> Bench<'a> {
                     "wand",
                     "zoom-in",
                     "category",
+                ]
+            }
+            "den" => {
+                self.plate(v, [ax, ay, aw, ah]);
+                disc(v, ax + 26., ay + 24., 12., accent);
+                bar(ax + 46., ay + 21., aw * 0.2, style::alpha(ink, 0.6));
+                for (i, glyph) in ["settings", "lock", "door-exit"].into_iter().enumerate() {
+                    let at = ax + aw - 72. + 24. * i as f64;
+                    v.c.glyph(style::glyph(glyph), 16., at, ay + 24., quiet);
+                }
+                let split = ax + aw * 0.62;
+                for (i, glyph) in ["star", "history", "apps", "world"].into_iter().enumerate() {
+                    let top = ay + 44. + 24. * i as f64;
+                    v.badge([ax + 16., top, 18.], ["world", "photo", "code", "player-play"][i], accent, true);
+                    bar(ax + 42., top + 7., aw * [0.3, 0.42, 0.24, 0.36][i], style::alpha(ink, 0.4));
+                    let (_, tint) = v.pick([split, top - 2., ax + aw - split - 10., 22.], i == 0, false);
+                    v.c.glyph(style::glyph(glyph), 14., split + 18., top + 9., tint);
+                    bar(split + 32., top + 7., aw * [0.16, 0.2, 0.13, 0.18][i], style::alpha(ink, 0.4));
+                }
+                &[
+                    "wolf",
+                    "paw",
+                    "menu-2",
+                    "apps",
+                    "category",
+                    "layout-grid",
+                    "grid-dots",
+                    "home",
+                    "moon-stars",
+                    "campfire",
+                    "tent",
+                    "trees",
+                    "ghost",
+                    "star",
+                    "command",
+                    "rocket",
+                    "compass",
                 ]
             }
             "clipboard" => {

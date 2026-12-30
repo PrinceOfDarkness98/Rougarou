@@ -218,7 +218,7 @@ pub fn results(query: &str, apps: &[App], state: &Value, status: &Status) -> Vec
     match provider {
         "/recent" | "/pinned" => {
             return if provider == "/recent" {
-                &browser.recent
+                &browser.recent[..browser.recent.len().min(RECENT)]
             } else {
                 &browser.pins
             }
@@ -415,7 +415,7 @@ impl Options {
     }
 }
 
-const CATEGORIES: &[(&str, &str, &str)] = &[
+pub const CATEGORIES: &[(&str, &str, &str)] = &[
     ("Internet", "Network", "world"),
     ("Multimedia", "AudioVideo;Audio;Video", "player-play"),
     ("Development", "Development", "code"),
@@ -486,8 +486,8 @@ const PROVIDERS: &[Provider] = &[
 pub struct Browser {
     pub view: String,
     pub category: Option<usize>,
-    pins: Vec<usize>,
-    recent: Vec<usize>,
+    pub pins: Vec<usize>,
+    pub recent: Vec<usize>,
     counts: Vec<u64>,
     wallpaper_counts: std::collections::HashMap<String, u64>,
     simple: bool,
@@ -511,6 +511,11 @@ pub struct Browser {
     seen: std::cell::Cell<Option<usize>>,
     pub shown: std::cell::Cell<(usize, usize)>,
 }
+
+/// How many applications the history keeps.
+const REMEMBERED: usize = 100;
+/// How many of them the launcher lists.
+const RECENT: usize = 20;
 
 fn document(path: &std::path::Path) -> std::io::Result<serde_json::Map<String, Value>> {
     match std::fs::read(path) {
@@ -547,7 +552,7 @@ fn record_in(dir: &std::path::Path, provider: &str, id: &str) -> std::io::Result
     }
     ids.retain(|v| v != id);
     ids.insert(0, json!(id));
-    ids.truncate(20);
+    ids.truncate(REMEMBERED);
     crate::config::editor::write(&counts, &serde_json::to_string_pretty(&usage)?)?;
     crate::config::editor::write(&recent, &serde_json::to_string_pretty(&history)?)
 }
@@ -572,6 +577,13 @@ pub fn record(provider: &str, id: &str) {
 }
 
 impl Browser {
+    /// Nothing to scroll and nothing selected.
+    pub fn rest(&self) {
+        self.scroll.set(0.);
+        self.limit.set(0.);
+        self.seen.set(None);
+        self.shown.set((1, 1));
+    }
     fn start(&self) -> &str {
         if self.start.is_empty() {
             "/"
@@ -733,7 +745,7 @@ impl Browser {
         {
             self.recent = ids
                 .iter()
-                .take(20)
+                .take(REMEMBERED)
                 .filter_map(|v| apps.iter().position(|a| v == &a.path))
                 .collect();
         }
@@ -761,6 +773,11 @@ fn find_launch(rows: &[(String, Action)], index: usize) -> usize {
 }
 
 impl Shell {
+    /// Whether a panel that lists applications is open.
+    pub fn browsing(&self) -> bool {
+        matches!(self.panel.as_deref(), Some("launcher" | "den"))
+    }
+
     /// The menu of an application, opened at a point on the launcher.
     pub fn app_menu(&mut self, index: usize, at: (f64, f64)) {
         let (Some(app), Some(s)) = (
@@ -777,10 +794,11 @@ impl Shell {
         );
         let pinned = self.status.launcher.pins.contains(&index);
         rows.push(popup::Row::text(
-            if pinned {
-                "Unpin from Launcher"
-            } else {
-                "Pin to Launcher"
+            match (self.panel.as_deref() == Some("den"), pinned) {
+                (true, true) => "Remove from Favorites",
+                (true, false) => "Add to Favorites",
+                (_, true) => "Unpin from Launcher",
+                _ => "Pin to Launcher",
             },
             Some(Action::LauncherPin(index)),
         ));
@@ -839,11 +857,11 @@ impl Shell {
     pub fn poll_launcher(&mut self) {
         if self.rates.done() {
             self.status.launcher.rates = rates::Rates::load();
-            if self.panel.as_deref() == Some("launcher") {
+            if self.browsing() {
                 self.redraw();
             }
         }
-        if !matches!(self.panel.as_deref(), Some("launcher" | "dmenu")) {
+        if !matches!(self.panel.as_deref(), Some("launcher" | "den" | "dmenu")) {
             return;
         }
         let Some(s) = self.surfaces.iter_mut().find(|s| s.kind == Kind::Panel) else {
@@ -857,7 +875,11 @@ impl Shell {
     }
 
     pub fn save_launcher(&mut self, key: &str, value: toml::Value) {
-        let current = results(&self.query, &self.apps, &self.snapshot, &self.status)
+        let panel = self.panel.clone().unwrap_or_default();
+        let list = |shell: &Self| {
+            ui::rows(&panel, &shell.query, &shell.apps, &shell.snapshot, None, &shell.status)
+        };
+        let current = list(self)
             .get(self.selected)
             .and_then(|(_, a)| {
                 if let Action::Launch(i) = a {
@@ -876,10 +898,7 @@ impl Shell {
             return;
         }
         if let Some(i) = current {
-            self.selected = find_launch(
-                &results(&self.query, &self.apps, &self.snapshot, &self.status),
-                i,
-            );
+            self.selected = find_launch(&list(self), i);
         }
         self.redraw();
     }
@@ -967,6 +986,16 @@ fn wallpaper(action: &Action) -> Option<&str> {
     }
 }
 
+/// How a list of results is shown.
+pub struct Style {
+    pub icon: Option<f64>,
+    /// Whether there is a second line, and room for one.
+    pub below: bool,
+    pub tall: bool,
+    /// How many tiles are beside each other, if it is not rows.
+    pub tiles: Option<usize>,
+}
+
 pub struct View<'a> {
     pub apps: &'a [App],
     pub state: &'a Value,
@@ -981,7 +1010,10 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
-    pub fn draw(&self, v: &mut view::View, [x, y, w, h]: draw::Rect) {
+    pub fn draw(&self, v: &mut view::View, [x, y, w, h]: draw::Rect, motion: &mut motion::Motion) {
+        if self.panel == "den" {
+            return den::draw(self, v, [x, y, w, h]);
+        }
         let settings = v.settings;
         let opts = &settings.launcher;
         let browser = &self.status.launcher;
@@ -1103,8 +1135,16 @@ impl View<'_> {
             let light = [(0., style::alpha(accent, 0.3)), (0.7, style::alpha(accent, 0.))];
             v.c.gradient(rect, round, false, &light);
             let (cx, cy) = (x + 44., top + stage / 2.);
+            let elapsed = motion.since("launcher", Some(&self.selected.to_string()));
+            let duration = style::ANIM_NORMAL as f64 * motion.pace / 1000.;
+            let remaining = if elapsed < duration {
+                motion.moving = true;
+                (1. - elapsed / duration).powi(3)
+            } else {
+                0.
+            };
             v.c.clip(rect, round, || {
-                for r in [50., 36.] {
+                for r in [50. - 14. * remaining, 36. - 8. * remaining] {
                     art::disc(v.c, cx, cy, r, style::alpha(accent, 0.14));
                 }
             });
@@ -1234,7 +1274,7 @@ impl View<'_> {
         );
     }
 
-    fn field(&self, v: &mut view::View, rect: draw::Rect) {
+    pub fn field(&self, v: &mut view::View, rect: draw::Rect) {
         let prompt = self.menu.map_or("Search applications…", |m| {
             if m.prompt.is_empty() {
                 "Search…"
@@ -1312,18 +1352,13 @@ impl View<'_> {
         }
         let mut row = |top: f64, glyph: &str, label: &str, on: bool, action: Action| {
             let rect = [x + SPACE_SM, top, w - 2. * SPACE_SM, 38.];
-            v.pick(rect, on, v.over(rect));
-            let ink = settings.role(if on { "primary" } else { "on_surface" });
+            let (ink, tint) = v.pick(rect, on, v.over(rect));
             v.c.glyph(
                 style::glyph(glyph),
                 FONT_TITLE,
                 rect[0] + 19.,
                 top + 19.,
-                if on {
-                    ink
-                } else {
-                    settings.role("on_surface_variant")
-                },
+                tint,
             );
             v.text(
                 label,
@@ -1362,9 +1397,34 @@ impl View<'_> {
         }
     }
 
-    fn results(&self, v: &mut view::View, area: draw::Rect, list: Vec<(String, Action)>) {
-        let settings = v.settings;
+    /// How the launcher and the plain lists show their results in this much room.
+    fn style(&self, settings: &Settings, w: f64, list: &[(String, Action)]) -> Style {
         let opts = &settings.launcher;
+        let own = self.panel == "launcher";
+        let icon = if opts.compact { 28. } else { 40. };
+        let tiles = own && grid(settings, &self.status.launcher, self.query, list);
+        Style {
+            icon: (own && opts.show_icons).then_some(icon),
+            below: !opts.compact && self.menu.is_none(),
+            tall: !opts.compact,
+            tiles: tiles.then(|| ((w / 102.) as usize).clamp(1, COLUMNS)),
+        }
+    }
+
+    fn results(&self, v: &mut view::View, area: draw::Rect, list: Vec<(String, Action)>) {
+        let style = self.style(v.settings, area[2], &list);
+        self.list(v, area, list, &style);
+    }
+
+    /// Rows or tiles, with the one that is selected in view.
+    pub fn list(
+        &self,
+        v: &mut view::View,
+        area: draw::Rect,
+        list: Vec<(String, Action)>,
+        style: &Style,
+    ) {
+        let settings = v.settings;
         let browser = &self.status.launcher;
         let [x, y, w, h] = area;
         if list.is_empty() {
@@ -1377,22 +1437,15 @@ impl View<'_> {
                 "Try a different search.",
             );
         }
-        let tiles = self.panel == "launcher" && grid(settings, browser, self.query, &list);
-        let icon = if opts.compact { 28. } else { 40. };
         let caption = v.height(FONT_CAPTION);
-        let text = v.c.height(v.font(FONT_BODY, 600)) + if opts.compact { 0. } else { caption };
-        let icons = opts.show_icons && self.panel == "launcher";
-        let row = if tiles {
+        let text = v.c.height(v.font(FONT_BODY, 600)) + if style.tall { caption } else { 0. };
+        let icon = style.icon.unwrap_or(0.);
+        let row = if style.tiles.is_some() {
             2. * SPACE_SM + icon + SPACE_XS + 2. * caption
         } else {
-            (if icons { text.max(icon) } else { text } + if opts.compact { 10. } else { 14. })
-                .ceil()
+            (text.max(icon) + if style.tall { 14. } else { 10. }).ceil()
         };
-        let (columns, gap) = if tiles {
-            (((w / 102.) as usize).clamp(1, COLUMNS), SPACE_SM)
-        } else {
-            (1, SPACE_XS)
-        };
+        let (columns, gap) = style.tiles.map_or((1, SPACE_XS), |n| (n, SPACE_SM));
         let total = list.len().div_ceil(columns) as f64 * (row + gap) - gap;
         browser.shown.set((
             columns,
@@ -1432,8 +1485,7 @@ impl View<'_> {
                     &label,
                     &action,
                     i == self.selected,
-                    tiles,
-                    icons.then_some(icon),
+                    style,
                 );
                 v.hits.push(bar::hit(rect, action));
             }
@@ -1480,6 +1532,7 @@ impl View<'_> {
                 .map_or("settings", |p| p.1),
             Action::Run(..) => "wallpaper-selector",
             Action::Copy(_) => "calculator",
+            Action::Den(act) => self.status.den.glyph(act),
             _ => "app-window",
         };
         let picture = wallpaper(action).is_some_and(|path| {
@@ -1517,9 +1570,9 @@ impl View<'_> {
         label: &str,
         action: &Action,
         chosen: bool,
-        tile: bool,
-        icon: Option<f64>,
+        style: &Style,
     ) {
+        let (tile, icon) = (style.tiles.is_some(), style.icon);
         let (c, settings, browser) = (v.c, v.settings, &self.status.launcher);
         let [x, y, w, h] = rect;
         let hot = v.over(rect);
@@ -1530,14 +1583,10 @@ impl View<'_> {
                 style::alpha(settings.role("surface_variant"), 0.42 * self.opacity),
             );
         }
-        if tile {
-            v.slab(rect, chosen, hot);
-        } else {
-            v.pick(rect, chosen, hot);
-        }
-        let (ink, soft) = (settings.role("on_surface"), settings.role("on_surface_variant"));
+        let ink = if tile { v.slab(rect, chosen, hot) } else { v.pick(rect, chosen, hot).0 };
+        let soft = if chosen { ink } else { settings.role("on_surface_variant") };
         let (app, wallpaper) = (self.app(action), wallpaper(action));
-        let mut lead = x + SPACE_SM;
+        let mut lead = x + SPACE_SM + self.status.den.indent(self.panel, self.query, action);
         if let Some(size) = icon {
             let at = if tile {
                 [x + (w - size) / 2., y + SPACE_SM]
@@ -1546,11 +1595,7 @@ impl View<'_> {
             };
             let wide = self.icon(v, label, action, [at[0], at[1], size], (chosen, tile));
             lead += wide
-                + if settings.launcher.compact {
-                    SPACE_SM
-                } else {
-                    SPACE_MD
-                };
+                + if style.tall { SPACE_MD } else { SPACE_SM };
         }
         let pinned = matches!(action,Action::Launch(i) if browser.pins.contains(i));
         let packaged = settings.launcher.show_app_origin_indicator
@@ -1597,6 +1642,7 @@ impl View<'_> {
         }
         let (mut right, middle) = (x + w - SPACE_SM, y + h / 2.);
         for glyph in [
+            self.status.den.fold(action),
             pinned.then_some("pin-filled"),
             packaged.then_some("package"),
         ]
@@ -1616,10 +1662,12 @@ impl View<'_> {
             c.write(&typed, right, middle - typed.h / 2., soft);
         }
         let title = c.line(v.font(FONT_BODY, 600), label, Some(right - lead));
-        let below = if settings.launcher.compact || self.menu.is_some() {
+        let below = if !style.below {
             String::new()
         } else {
             match action {
+                Action::Launch(_) if self.panel == "den" => app
+                    .map_or(String::new(), |a| self.status.den.below(a)),
                 Action::Launch(_) => app.map_or(String::new(), |a| a.subtitle.clone()),
                 Action::Window(id) => ui::windows(self.state)
                     .iter()
@@ -1812,12 +1860,15 @@ fn toolbar_category_and_provider_targets_fit_full_and_simple_launchers() {
         (560, 420, false, true, "", 9),
         (560, 620, false, false, "", 9),
         (560, 500, true, false, "", 9),
+        (560, 500, true, true, "", 9),
         (760, 620, false, true, "/", 0),
         (560, 620, false, false, "education", 0),
     ] {
         (settings.launcher_simple, settings.launcher_grid) = (simple, grid);
         for bottom in [true, false] {
             settings.search_bottom = bottom;
+            let mut motion = motion::Motion::default();
+            motion.begin(if bottom { 1. } else { 0. });
             let mut hits = vec![];
             let mut pixels = vec![0; (w * h * 4) as usize];
             Canvas::paint(&mut pixels, w, h, 1, |c| {
@@ -1840,8 +1891,10 @@ fn toolbar_category_and_provider_targets_fit_full_and_simple_launchers() {
                         hits: &mut hits,
                     },
                     [0., 0., f64::from(w), f64::from(h)],
+                    &mut motion,
                 )
             });
+            assert_eq!(motion.moving, bottom && !simple && h >= 560);
             assert_eq!(
                 hits.iter()
                     .filter(|h| matches!(h.action, Action::PickProvider(_)))
@@ -1865,7 +1918,10 @@ fn toolbar_category_and_provider_targets_fit_full_and_simple_launchers() {
                 );
             }
             if grid && query.is_empty() {
-                assert_eq!(status.launcher.shown.get().0, if w == 560 { 3 } else { 5 });
+                assert_eq!(
+                    status.launcher.shown.get().0,
+                    if w == 560 && !simple { 3 } else { 5 }
+                );
             }
             // The clear button sits on the field, which is not a target itself.
             ui::assert_separate(&hits, w, h);
@@ -1903,6 +1959,7 @@ fn a_new_selection_scrolls_into_view_and_the_wheel_leaves_it_alone() {
                     hits: &mut hits,
                 },
                 [0., 0., 760., 620.],
+                &mut Default::default(),
             )
         });
         hits.iter()

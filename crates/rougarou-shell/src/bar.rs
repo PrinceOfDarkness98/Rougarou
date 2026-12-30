@@ -186,18 +186,18 @@ thread_local! {
     pub static READ: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-struct Options<'a>(Option<&'a toml::Table>);
+pub struct Options<'a>(pub Option<&'a toml::Table>);
 
 impl<'a> Options<'a> {
-    fn get(&self, key: &str) -> Option<&'a toml::Value> {
+    pub fn get(&self, key: &str) -> Option<&'a toml::Value> {
         #[cfg(test)]
         READ.with_borrow_mut(|read| read.insert(key.into()));
         self.0?.get(key)
     }
-    fn str(&self, key: &str) -> &'a str {
+    pub fn str(&self, key: &str) -> &'a str {
         self.get(key).and_then(toml::Value::as_str).unwrap_or("")
     }
-    fn on(&self, key: &str, default: bool) -> bool {
+    pub fn on(&self, key: &str, default: bool) -> bool {
         self.get(key)
             .and_then(toml::Value::as_bool)
             .unwrap_or(default)
@@ -209,10 +209,18 @@ impl<'a> Options<'a> {
     }
 }
 
-fn options<'a>(settings: &'a Settings, id: &'a str) -> (Options<'a>, &'a str) {
+pub fn options<'a>(settings: &'a Settings, id: &'a str) -> (Options<'a>, &'a str) {
     let o = Options(settings.widgets.get(id).and_then(toml::Value::as_table));
     let kind = o.str("type");
     (o, if kind.is_empty() { id } else { kind })
+}
+
+/// Whether a widget is a plain icon instead of drawn. Without a look of its own it follows the bar.
+fn plain(settings: &Settings, bar: &look::Bar, id: &str) -> bool {
+    match options(settings, id).0.str("look") {
+        "" => bar.widget_look == "icon",
+        own => own == "icon",
+    }
 }
 
 /// What a widget is: its `type`, or its own name.
@@ -232,58 +240,61 @@ pub const STYLES: [&str; 8] = [
     "solid",
 ];
 
+/// How a style looks, on a widget or on a highlight elsewhere.
 #[derive(Default)]
-struct Capsule {
+pub struct Capsule {
     /// Its colour at the top and at the bottom.
-    fill: [u32; 2],
-    border: Option<(u32, f64)>,
+    pub fill: [u32; 2],
+    pub border: Option<(u32, f64)>,
     radius: Option<f64>,
-    underline: Option<(u32, f64)>,
+    pub underline: Option<(u32, f64)>,
     /// The edge it stands on.
     lip: Option<u32>,
     /// The colour of icons without one of their own.
     icon: Option<u32>,
     /// What is written on it has to stand out from this.
-    under: Option<u32>,
+    pub under: Option<u32>,
 }
 
-fn capsule(settings: &Settings, bar: &look::Bar, o: &Options, kind: &str) -> Option<Capsule> {
-    let accent = settings
-        .spec(o.str("color"))
-        .unwrap_or(settings.role("primary"));
-    let explicit = o.get("capsule").and_then(toml::Value::as_bool);
-    // Workspaces draw `style` per pill, so there it is not a whole-widget preset.
-    let own = if kind == "workspaces" {
-        ""
-    } else {
-        o.str("style")
-    };
-    let style = match (own, bar.style()) {
-        ("pill", _) => "capsule",
-        // Pills are lost on the accent, and have a line of their own.
-        ("", "solid") if kind == "workspaces" => "tint",
-        ("", "underline") if kind == "workspaces" => "none",
-        ("", style) => style,
-        (style, _) => style,
-    };
-    let style = match (style, explicit) {
-        ("none", Some(true)) => "capsule",
-        _ => style,
-    };
-    let line = match o.get("underline") {
-        Some(_) => settings.spec(o.str("underline")),
-        None => (style == "underline").then_some(accent),
-    };
-    let enabled = explicit.unwrap_or(style != "none");
-    if !enabled && (line.is_none() || explicit.is_some()) {
-        return None;
+impl Capsule {
+    /// Draws it, with its underline towards the edge the bar is on.
+    pub fn paint(&self, c: &Canvas, shell: Rect, round: draw::Radii, scale: f64, edge: Edge) {
+        let [x, y, w, h] = shell;
+        if let Some(lip) = self.lip {
+            c.fill([x, y + (2. * scale).round(), w, h], round, lip);
+        }
+        match self.fill {
+            [top, bottom] if top == bottom => c.fill(shell, round, top),
+            [top, bottom] => c.gradient(shell, round, true, &[(0., top), (1., bottom)]),
+        }
+        if let Some((color, width)) = self.border {
+            c.border(shell, round, width * scale, color);
+        }
+        if let Some((color, width)) = self.underline {
+            let vertical = matches!(edge, Edge::Left | Edge::Right);
+            let t = (width * scale).min(if vertical { w } else { h });
+            // As short as the straight part between the corners.
+            let r = round[0].max(round[2]);
+            c.fill(
+                match edge {
+                    Edge::Left => [x + w - t, y + r, t, h - 2. * r],
+                    Edge::Right => [x, y + r, t, h - 2. * r],
+                    _ => [x + r, y + h - t, w - 2. * r, t],
+                },
+                [t / 2.; 4],
+                color,
+            );
+        }
     }
+}
+
+/// One of `STYLES` as the bar draws it. Corners are those for a bar that has none set.
+pub fn preset(settings: &Settings, bar: &look::Bar, style: &str, accent: u32) -> Capsule {
     let base = settings
         .spec(&bar.capsule_fill)
         .unwrap_or(settings.role("surface_variant"));
     let light = settings.role("on_surface");
     let a = style::alpha;
-    // Colours from the top to the bottom, outline and corners if the bar has none set.
     let (fill, border, radius) = match style {
         "capsule" => (
             [a(settings.spec(&bar.capsule_fill).unwrap_or(0), bar.capsule_opacity); 2],
@@ -306,9 +317,80 @@ fn capsule(settings: &Settings, bar: &look::Bar, o: &Options, kind: &str) -> Opt
         "solid" => ([accent, style::mix(accent, 0xff00_0000, 0.1)], None, Some(8.)),
         _ => ([0; 2], None, None),
     };
+    Capsule {
+        fill,
+        border: border.map(|color| (color, bar.capsule_border_width)),
+        radius,
+        underline: (style == "underline").then_some((accent, 2.)),
+        lip: (style == "raised").then(|| style::mix(base, 0xff00_0000, 0.45)),
+        icon: matches!(style, "tint" | "box").then_some(accent),
+        under: (style == "solid").then_some(accent),
+    }
+}
+
+/// What the buttons of a dock or taskbar widget are drawn on: an open window, and the one in use.
+fn tiles(settings: &Settings, bar: &look::Bar, o: &Options, kind: &str) -> [Capsule; 2] {
+    let accent = settings
+        .spec(o.str("color"))
+        .unwrap_or(settings.role("primary"));
+    let light = settings.role("on_surface");
+    let bare = || Capsule {
+        fill: [style::alpha(light, 0.1); 2],
+        ..Default::default()
+    };
+    let mut used = capsule(settings, bar, o, kind, accent).unwrap_or_else(bare);
+    // Only the window in use has the accent, whatever the style.
+    let quiet = match used.under {
+        Some(_) => style::mix(settings.role("surface_variant"), light, 0.12),
+        None => settings.role("on_surface_variant"),
+    };
+    let open = capsule(settings, bar, o, kind, quiet).unwrap_or_else(bare);
+    if used.under.is_none() {
+        used.fill = used.fill.map(|color| style::over(style::alpha(accent, 0.26), color));
+        used.border = used.border.map(|(_, width)| (accent, width));
+    }
+    [open, used]
+}
+
+fn capsule(
+    settings: &Settings,
+    bar: &look::Bar,
+    o: &Options,
+    kind: &str,
+    accent: u32,
+) -> Option<Capsule> {
+    let explicit = o.get("capsule").and_then(toml::Value::as_bool);
+    // Workspaces draw `style` per pill, so there it is not a whole-widget preset.
+    let own = if kind == "workspaces" {
+        ""
+    } else {
+        o.str("style")
+    };
+    let style = match (own, bar.style()) {
+        ("pill", _) => "capsule",
+        // Pills are lost on the accent, and have a line of their own.
+        ("", "solid") if kind == "workspaces" => "tint",
+        ("", "underline") if kind == "workspaces" => "none",
+        ("", style) => style,
+        (style, _) => style,
+    };
+    let style = match (style, explicit) {
+        ("none", Some(true)) => "capsule",
+        _ => style,
+    };
+    let look = preset(settings, bar, style, accent);
+    let line = match o.get("underline") {
+        Some(_) => settings.spec(o.str("underline")),
+        None => look.underline.map(|(color, _)| color),
+    };
+    let enabled = explicit.unwrap_or(style != "none");
+    if !enabled && (line.is_none() || explicit.is_some()) {
+        return None;
+    }
+    let a = style::alpha;
     let fill = settings
         .spec(o.str("capsule_fill"))
-        .map_or(fill, |own| {
+        .map_or(look.fill, |own| {
             // The opacity of the bar's own capsules is not lost with another colour.
             let part = if style == "capsule" { bar.capsule_opacity } else { 1. };
             [a(own, part); 2]
@@ -322,9 +404,8 @@ fn capsule(settings: &Settings, bar: &look::Bar, o: &Options, kind: &str) -> Opt
     };
     let border = match o.get("capsule_border") {
         Some(_) => settings.spec(o.str("capsule_border")),
-        None => border,
+        None => look.border.map(|(color, _)| color),
     };
-    let solid = style == "solid" && o.str("capsule_fill").is_empty();
     Some(Capsule {
         fill,
         border: border.map(|color| {
@@ -334,13 +415,12 @@ fn capsule(settings: &Settings, bar: &look::Bar, o: &Options, kind: &str) -> Opt
         radius: o
             .num("capsule_radius")
             .or(bar.capsule_radius)
-            .or(radius)
+            .or(look.radius)
             .map(|r| r.clamp(0., 80.)),
         underline: line
             .map(|color| (color, o.num("underline_width").unwrap_or(2.).clamp(0., 8.))),
-        lip: (style == "raised").then(|| style::mix(base, 0xff00_0000, 0.45)),
-        icon: matches!(style, "tint" | "box").then_some(accent),
-        under: solid.then_some(accent),
+        under: look.under.filter(|_| o.str("capsule_fill").is_empty()),
+        ..look
     })
 }
 
@@ -370,8 +450,20 @@ enum Art<'a> {
     /// A file, and the color to draw its shape in instead of its own.
     Picture(std::path::PathBuf, Option<u32>),
     App(&'a App),
-    /// A window on the taskbar: its app, how solid it is and the dot below it.
-    Window(Option<&'a App>, f64, Option<u32>),
+    /// A button of the dock or the taskbar.
+    Button {
+        app: Option<&'a App>,
+        /// Shown instead of an application.
+        glyph: Option<char>,
+        size: f64,
+        opacity: f64,
+        state: Open,
+        /// The line below the icon.
+        line: Option<u32>,
+        title: Option<Line>,
+        /// How many windows it stands for.
+        count: usize,
+    },
     /// A workspace: a filled pill, or with no fill a bare label with an optional underline.
     Pill {
         text: Line,
@@ -388,6 +480,30 @@ enum Art<'a> {
     Own(Sketch<'a>),
     Tray(&'a str),
 }
+
+/// What is there of what a button stands for.
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    /// Nothing: it is only pinned.
+    No,
+    Minimized,
+    Yes,
+    Focused,
+}
+
+impl Open {
+    fn of(windows: &[&Value]) -> Self {
+        match windows {
+            [] => Self::No,
+            all if all.iter().any(|w| w["focused"] == true) => Self::Focused,
+            all if all.iter().all(|w| w["minimized"] == true) => Self::Minimized,
+            _ => Self::Yes,
+        }
+    }
+}
+
+/// The room around the icon and the title of a button.
+const BUTTON: f64 = 5.;
 
 struct Piece<'a> {
     art: Art<'a>,
@@ -406,6 +522,8 @@ struct Widget<'a> {
     main: f64,
     cross: f64,
     capsule: Option<Capsule>,
+    /// What its buttons are drawn on, which it has instead of a capsule.
+    tiles: Option<[Capsule; 2]>,
     ink: u32,
     dot: bool,
     /// How much of its background is filled, and the seconds until all of it is while that goes on.
@@ -758,7 +876,12 @@ impl<'a> Bar<'a> {
         let scale = cfg.scale * o.num("scale").unwrap_or(1.).clamp(0.2, 2.5);
         let text_scale = scale * cfg.font_scale * o.num("font_scale").unwrap_or(1.).clamp(0.2, 2.5);
         // In a shared capsule it has none of its own.
-        let capsule = capsule(settings, cfg, &o, kind).filter(|_| group.is_none());
+        let tiles = matches!(kind, "dock" | "taskbar").then(|| tiles(settings, cfg, &o, kind));
+        let accent = settings
+            .spec(o.str("color"))
+            .unwrap_or(settings.role("primary"));
+        let capsule = capsule(settings, cfg, &o, kind, accent)
+            .filter(|_| group.is_none() && tiles.is_none());
         let shared = group.and_then(|g| settings.spec(&g.foreground));
         let foreground = settings
             .spec(o.str("color"))
@@ -766,7 +889,7 @@ impl<'a> Bar<'a> {
                 settings
                     .spec(o.str("capsule_foreground"))
                     .or(settings.spec(&cfg.capsule_foreground))
-                    .filter(|_| capsule.is_some())
+                    .filter(|_| capsule.is_some() || tiles.is_some())
             })
             .or(shared)
             .or(settings.spec(&cfg.color));
@@ -819,7 +942,7 @@ impl<'a> Bar<'a> {
             }
         };
         // Drawn for the widget, unless it should be a plain icon.
-        let drawn = o.str("look") != "icon";
+        let drawn = !plain(settings, cfg, id);
         let sketch = |w: f64, h: f64, draw: Sketch<'a>| Piece {
             art: Art::Own(draw),
             w: (w * scale).round(),
@@ -949,12 +1072,23 @@ impl<'a> Bar<'a> {
                 main: main.clamp(limits.0, limits.1),
                 cross,
                 capsule,
+                tiles,
                 ink,
                 dot,
                 progress: None,
                 spin: None,
                 group,
             })
+        };
+        // How large the icons of applications are, from the bar's height or a size of their own.
+        let fit = |follow: bool, own: f64| {
+            let size = if follow {
+                // Leaves room for the line below it.
+                cfg.thickness * 0.6 * scale / cfg.scale
+            } else {
+                own * scale
+            };
+            size.min(cfg.thickness).round()
         };
         let (mut progress, mut spin) = (None, None);
         let (mut pieces, mut gap, mut limits, mut dot) = (vec![], SPACE_XS, (0., f64::MAX), false);
@@ -1076,43 +1210,122 @@ impl<'a> Bar<'a> {
             }
             "taskbar" => {
                 gap = o.num("item_spacing").unwrap_or(4.).clamp(0., 48.) * scale;
-                let size = GLYPH * scale * o.num("icon_scale").unwrap_or(1.).clamp(0.1, 2.);
-                let all = o.on("show_all_outputs", false);
-                let current = o.on("only_active_workspace", false);
-                let hidden = o.get("hidden_workspaces").and_then(toml::Value::as_array);
+                let own = GLYPH * o.num("icon_scale").unwrap_or(1.).clamp(0.1, 2.);
+                let size = fit(o.on("follow_bar_height", false), own);
                 let dot = o.on("show_active_indicator", true).then(|| {
                     settings
                         .spec(o.str("active_indicator_color"))
                         .unwrap_or(settings.role("primary"))
                 });
-                for w in windows.iter().filter(|w| all || w["output"] == self.output) {
-                    let shown = self.monitors().any(|m| {
-                        m["name"] == w["output"] && m["active"] == w["workspace"]
-                    });
-                    let left_out = w["workspace"].as_u64().is_some_and(|i| {
-                        let name = (i + 1).to_string();
-                        current
-                            || hidden.is_some_and(|h| h.iter().any(|n| n.as_str() == Some(&name)))
-                    });
-                    if left_out && !shown {
-                        continue;
-                    }
-                    let focused = w["focused"] == true;
-                    let opacity = if focused {
-                        o.num("active_opacity")
-                    } else {
-                        o.num("inactive_opacity")
+                let number = |key: &str, or: f64| o.num(key).unwrap_or(or);
+                let (minimizes, lists) = (
+                    o.on("click_minimizes", true),
+                    o.str("group_click") != "cycle",
+                );
+                let middle = match o.str("middle_click") {
+                    "none" => "",
+                    set => set,
+                };
+                let items = taskbar::items(&o, self.apps, self.state, self.output);
+                // Titles share what the icons leave, and go when that is too little for them.
+                let pad = BUTTON * scale;
+                let count = items.len() as f64;
+                let icons = count * (size + gap + 3. * pad) - gap;
+                let left = number("taskbar_max_width", 8192.) * scale - icons;
+                let widest = number("window_title_max_width", 100.).clamp(10., 400.) * scale;
+                let room = widest.min(left / count.max(1.)).floor();
+                let same = o.on("same_width", false);
+                let titled = o.on("show_window_title", false) && !vertical && room >= 24. * scale;
+                for item in items {
+                    let state = Open::of(&item.windows);
+                    let app = item.app.and_then(|i| self.apps.get(i));
+                    let text = match (item.windows.as_slice(), app) {
+                        _ if !titled => None,
+                        ([_, _, ..], Some(app)) => Some(app.name.clone()),
+                        (all, _) => all.first().map(|w| ui::window_name(w)),
                     };
+                    let title = text.map(|text| c.line(font(body), &text, Some(room)));
+                    let opacity = match state {
+                        Open::Focused => number("active_opacity", 1.),
+                        _ => number("inactive_opacity", 1.),
+                    };
+                    let long = size
+                        + title.as_ref().map_or(2. * pad, |line| {
+                            3. * pad + if same { room } else { line.w.min(room).ceil() }
+                        });
                     pieces.push(Piece {
-                        art: Art::Window(
-                            app(w),
-                            opacity.unwrap_or(1.).clamp(0., 1.),
-                            dot.filter(|_| focused),
-                        ),
-                        w: size,
-                        h: size,
-                        action: Some(Action::Command(json!({"cmd":"focus-window","id":w["id"]}))),
+                        w: if vertical { size } else { long },
+                        h: if vertical { long } else { size },
+                        art: Art::Button {
+                            app,
+                            glyph: None,
+                            size,
+                            opacity: opacity.clamp(0., 1.),
+                            state,
+                            line: dot.filter(|_| state == Open::Focused),
+                            title,
+                            count: item.windows.len(),
+                        },
+                        action: Some(Action::Task(taskbar::Task {
+                            widget: id.into(),
+                            app: item.app,
+                            windows: item.windows.iter().filter_map(|w| w["id"].as_u64()).collect(),
+                            minimizes,
+                            lists,
+                            middle: middle.into(),
+                        })),
                     });
+                }
+            }
+            "dock" => {
+                gap = o.num("item_spacing").unwrap_or(4.).clamp(0., 48.) * scale;
+                let own = o.num("icon_size").unwrap_or(GLYPH).clamp(8., 64.);
+                let size = fit(o.on("follow_bar_height", true), own);
+                let dock = settings.docks.get(self.output);
+                let items = dock::items(settings, self.apps, windows, self.output);
+                let long = size + 2. * BUTTON * scale;
+                let (w, h) = if vertical { (size, long) } else { (long, size) };
+                pieces.extend(items.iter().enumerate().map(|(i, item)| {
+                    let state = Open::of(&item.windows);
+                    let (opacity, role) = match state {
+                        Open::Focused => (dock.active_opacity, "primary"),
+                        _ => (dock.inactive_opacity, "secondary"),
+                    };
+                    Piece {
+                        art: Art::Button {
+                            app: item.app.and_then(|i| self.apps.get(i)),
+                            glyph: None,
+                            size,
+                            opacity,
+                            state,
+                            line: (dock.show_dots && state != Open::No).then(|| settings.role(role)),
+                            title: None,
+                            count: 0,
+                        },
+                        w,
+                        h,
+                        action: Some(Action::Dock(i)),
+                    }
+                }));
+                let launcher = || Piece {
+                    art: Art::Button {
+                        app: None,
+                        glyph: Some(style::glyph(&dock.launcher_icon)),
+                        size,
+                        opacity: 1.,
+                        state: Open::No,
+                        line: None,
+                        title: None,
+                        count: 0,
+                    },
+                    w,
+                    h,
+                    action: Some(Action::Open("launcher")),
+                };
+                match dock.launcher_position.as_str() {
+                    "start" => pieces.insert(0, launcher()),
+                    "end" => pieces.push(launcher()),
+                    _ => (),
                 }
             }
             "active_window" => {
@@ -1190,6 +1403,28 @@ impl<'a> Bar<'a> {
             }
             "control-center" => pieces.push(button("paw")),
             "launcher" => pieces.push(button("search")),
+            "den" => {
+                let display = o.str("display");
+                let words = o.str("label").trim();
+                let words = if words.is_empty() { "Menu" } else { words };
+                // There is no room for a title at the side.
+                let text = !vertical && ["text", "both"].contains(&display);
+                if display != "text" || !text {
+                    let mut icon = button("wolf");
+                    let own = o.num("icon_size").unwrap_or(16.).clamp(8., 64.);
+                    let size = fit(o.on("follow_bar_height", true), own);
+                    (icon.w, icon.h) = (size, size);
+                    if let Art::Glyph(ch, color) = icon.art {
+                        icon.art = Art::Own(Box::new(move |c, [x, y, w, h]| {
+                            c.glyph(ch, w, x + w / 2., y + h / 2., color);
+                        }));
+                    }
+                    pieces.push(icon);
+                }
+                if text {
+                    pieces.push(label(words, ink, None));
+                }
+            }
             "session" => pieces.push(button("shutdown")),
             "settings" => pieces.push(button("settings")),
             "themes" if own("palette") =>
@@ -1919,6 +2154,13 @@ impl<'a> Bar<'a> {
             ids.filter_map(|(id, group)| self.widget(c, id, group))
                 .collect::<Vec<_>>()
         });
+        // A dock that moved here without a widget for it goes before the title, whose length changes.
+        let placed = || cfg.lanes().into_iter().flatten().any(|id| kind(settings, id) == "dock");
+        if settings.dock && settings.dock_in_bar(self.output) && !placed() {
+            let title = |w: &Widget| w.kind == "active_window" && w.group.is_none();
+            let at = lanes[0].iter().position(title).unwrap_or(lanes[0].len());
+            lanes[0].splice(at..at, self.widget(c, "dock", None));
+        }
         let same = |a: &Widget, b: &Widget| match (a.group, b.group) {
             (Some(a), Some(b)) => std::ptr::eq(a, b),
             _ => false,
@@ -2171,33 +2413,7 @@ impl<'a> Bar<'a> {
         let inside = |r: Rect| within(r, self.pointer);
 
         if let Some(style) = &w.capsule {
-            let round = [radius(shell); 4];
-            if let Some(lip) = style.lip {
-                let deep = (2. * w.scale).round();
-                c.fill([shell[0], shell[1] + deep, shell[2], shell[3]], round, lip);
-            }
-            match style.fill {
-                [top, bottom] if top == bottom => c.fill(shell, round, top),
-                [top, bottom] => c.gradient(shell, round, true, &[(0., top), (1., bottom)]),
-            }
-            if let Some((color, width)) = style.border {
-                c.border(shell, round, width * w.scale, color);
-            }
-            if let Some((color, width)) = style.underline {
-                let t = (width * w.scale).min(depth);
-                let [x, y, sw, sh] = shell;
-                // As short as the straight part between the corners.
-                let r = radius(shell);
-                c.fill(
-                    match cfg.position {
-                        Edge::Left => [x + sw - t, y + r, t, sh - 2. * r],
-                        Edge::Right => [x, y + r, t, sh - 2. * r],
-                        _ => [x + r, y + sh - t, sw - 2. * r, t],
-                    },
-                    [t / 2.; 4],
-                    color,
-                );
-            }
+            style.paint(c, shell, [radius(shell); 4], w.scale, cfg.position);
         }
         if let Some((part, left)) = w.progress {
             let long = w.main + 2. * w.pad;
@@ -2210,21 +2426,28 @@ impl<'a> Bar<'a> {
                 motion.again(Duration::from_secs_f64(pixel.clamp(0.1, 60.)));
             }
         }
-        if cfg.hover_highlight && !matches!(w.kind, "workspaces" | "tray") {
+        if cfg.hover_highlight && !matches!(w.kind, "workspaces" | "tray") && w.tiles.is_none() {
             let glow = motion.ease(
                 &format!("{}/hover/{at}", w.id),
                 f64::from(u8::from(inside(zone))),
                 style::ANIM_FAST,
             );
-            c.fill(
-                shell,
-                [radius(shell); 4],
-                style::alpha(settings.role("primary"), 0.16 * glow),
-            );
+            if glow > 0. {
+                let accent = settings.role("primary");
+                c.gradient(
+                    shell,
+                    [radius(shell); 4],
+                    !vertical,
+                    &[
+                        (0., style::alpha(accent, 0.26 * glow)),
+                        (1., style::alpha(accent, 0.10 * glow)),
+                    ],
+                );
+            }
         }
 
         let mut main = content;
-        for piece in &w.pieces {
+        for (n, piece) in w.pieces.iter().enumerate() {
             let (length, across) = if vertical {
                 (piece.h, piece.w)
             } else {
@@ -2233,6 +2456,10 @@ impl<'a> Bar<'a> {
             // Pieces are centred in the content row, and the row in the bar.
             let top = (cfg.thickness - w.cross) / 2. + ((w.cross - across) / 2.).round();
             let mut r = rect(main, top, length, across);
+            // Buttons are next to each other, so that no click falls between them.
+            let start = if n == 0 { from } else { main - w.gap / 2. };
+            let end = if n + 1 == w.pieces.len() { to } else { main + length + w.gap / 2. };
+            let reach = rect(start, 0., end - start, cfg.thickness);
             match &piece.art {
                 Art::Glyph(ch, color) => {
                     c.glyph(
@@ -2274,7 +2501,7 @@ impl<'a> Bar<'a> {
                 Art::Picture(path, tint) => {
                     let record = w.kind == "media";
                     let round = if record { r[2] / 2. } else { 0. };
-                    let plain = options(settings, w.id).0.str("look") == "icon";
+                    let plain = plain(settings, cfg, w.id);
                     let (part, turning) = w.spin.unwrap_or_default();
                     let turning = turning && motion.pace > 0.;
                     let angle = part * std::f64::consts::TAU;
@@ -2303,27 +2530,76 @@ impl<'a> Bar<'a> {
                         c.picture(icon, r[0], r[1], r[2], 1.);
                     }
                 }
-                Art::Window(app, opacity, dot) => {
-                    match app.and_then(App::icon) {
-                        Some(icon) => c.picture(icon, r[0], r[1], r[2], *opacity),
-                        None => {
-                            c.glyph(
-                                style::glyph("app-window"),
-                                r[2],
-                                r[0] + r[2] / 2.,
-                                r[1] + r[3] / 2.,
-                                style::alpha(w.ink, *opacity),
-                            );
+                Art::Button { app, glyph, size, opacity, state, line, title, count } => {
+                    let size = *size;
+                    let high = depth.min(cfg.thickness - 4.).max(1.);
+                    let tile = rect(main, (cfg.thickness - high) / 2., length, high);
+                    let look = w.tiles.as_ref().and_then(|[open, used]| match state {
+                        Open::Focused => Some(used),
+                        Open::Yes => Some(open),
+                        _ => None,
+                    });
+                    let radius = w
+                        .tiles
+                        .as_ref()
+                        .and_then(|t| t[0].radius)
+                        .or(cfg.capsule_radius)
+                        .unwrap_or(8.)
+                        * w.scale;
+                    let round = [radius.min(tile[2].min(tile[3]) / 2.); 4];
+                    if let Some(look) = look {
+                        look.paint(c, tile, round, w.scale, cfg.position);
+                    }
+                    let under = look.and_then(|l| l.under);
+                    if cfg.hover_highlight {
+                        let on = f64::from(u8::from(inside(reach)));
+                        let key = format!("{}/button/{n}", w.id);
+                        let glow = motion.ease(&key, on, style::ANIM_FAST);
+                        let role = under.map_or("primary", |_| "on_primary");
+                        c.fill(tile, round, style::alpha(settings.role(role), 0.2 * glow));
+                    }
+                    let ink = under.map_or(w.ink, |under| readable(w.ink, under, 4.5));
+                    // What is minimized is a shadow of itself.
+                    let faint = if *state == Open::Minimized { 0.5 } else { 1. };
+                    let ink = style::alpha(ink, faint);
+                    let x = match title {
+                        Some(_) => r[0] + BUTTON * w.scale,
+                        None => r[0] + (r[2] - size) / 2.,
+                    };
+                    let y = r[1] + (r[3] - size) / 2.;
+                    match (glyph, app.and_then(App::icon)) {
+                        (None, Some(icon)) => c.picture(icon, x, y, size, opacity * faint),
+                        _ => {
+                            let glyph = glyph.unwrap_or(style::glyph("app-window"));
+                            let ink = style::alpha(ink, *opacity);
+                            c.glyph(glyph, size, x + size / 2., y + size / 2., ink);
                         }
                     }
-                    if let Some(color) = dot {
-                        let (long, size) = (r[2] * 0.55, 3. * w.scale);
-                        let at = (r[1] + r[3] + 1.).min(body[1] + body[3] - size);
-                        c.fill(
-                            [r[0] + (r[2] - long) / 2., at, long, size],
-                            [size / 2.; 4],
-                            *color,
-                        );
+                    if let Some(text) = title {
+                        let left = x + size + BUTTON * w.scale;
+                        c.write(text, left, r[1] + (r[3] - text.h) / 2., ink);
+                    }
+                    // An underlined tile has its line already, and on a filled one it would not show.
+                    let marked = look.is_some_and(|l| l.underline.is_some() || l.under.is_some());
+                    if let Some(color) = line.filter(|_| !marked) {
+                        let (long, thick) = (size * 0.55, 3. * w.scale);
+                        let at = (y + size + 1.).min(tile[1] + tile[3] - thick);
+                        let line = [x + (size - long) / 2., at, long, thick];
+                        c.fill(line, [thick / 2.; 4], style::alpha(color, faint));
+                    }
+                    if *count > 1 {
+                        let d = (size * 0.55).max(10. * w.scale).round();
+                        let font = Font { family: &settings.font_family, size: d * 0.75, weight: 700 };
+                        let text = if *count > 9 { "9+".into() } else { count.to_string() };
+                        let text = c.line(font, &text, None);
+                        let (x, y) = (x + size - d * 0.6, y - d * 0.2);
+                        // On a tile of the same color it needs the other one.
+                        let (fill, ink) = match under {
+                            Some(_) => (ink, readable(settings.role("primary"), ink, 4.5)),
+                            None => (settings.role("primary"), settings.role("on_primary")),
+                        };
+                        c.fill([x, y, d, d], [d / 2.; 4], fill);
+                        c.write(&text, x + (d - text.w) / 2., y + (d - text.h) / 2., ink);
                     }
                 }
                 Art::Tray(id) => self.tray.draw(c, settings, id, r, w.ink),
@@ -2387,7 +2663,9 @@ impl<'a> Bar<'a> {
             }
             if let Some(action) = &piece.action {
                 let (a, b) = if vertical { (r[1], r[3]) } else { (r[0], r[2]) };
-                hits.push(hit(rect(a, 0., b, cfg.thickness), action.clone()));
+                let own = rect(a, 0., b, cfg.thickness);
+                let zone = if w.tiles.is_some() { reach } else { own };
+                hits.push(hit(zone, action.clone()));
             }
             main += length + w.gap;
         }
@@ -2446,10 +2724,13 @@ pub fn gesture(settings: &Settings, output: &str, id: &str, gesture: &str) -> Op
     {
         return (!command.is_empty()).then(|| command.into());
     }
+    if (kind, gesture) == ("den", "left") {
+        return Some(format!("panel-toggle den {id}"));
+    }
     let mic = kind == "volume" && o.str("device") == "input";
     Some(
         match (kind, gesture) {
-            ("tray", "left" | "right") | ("workspaces" | "taskbar", "left") => return None,
+            ("tray", "left" | "right") | ("workspaces" | "taskbar" | "dock", "left") => return None,
             ("battery", "left") => "panel-toggle control-center power",
             ("bluetooth", "left") => "panel-toggle control-center bluetooth",
             ("bluetooth", "right") => "bluetooth-toggle",
@@ -2910,9 +3191,9 @@ fn surfaces_reserve_only_the_bar_itself() {
     let place = place(&settings.bars.base, &settings.shadow, true, false);
     assert_eq!(
         (place.size, place.zone, place.margin),
-        ((0, 42), 28, [0; 4])
+        ((0, 50), 28, [0; 4])
     );
-    assert_eq!(place.body(800., 42.), [5., 0., 790., 28.]);
+    assert_eq!(place.body(800., 50.), [5., 0., 790., 28.]);
     let floating = strip(
         Edge::Left,
         30.,
@@ -3169,6 +3450,70 @@ fn widgets_hide_and_change_as_their_options_say() {
     assert_eq!(count("taskbar", "show_all_outputs=true"), 3);
     assert_eq!(count("taskbar", "only_active_workspace=true"), 1);
     assert_eq!(count("taskbar", "hidden_workspaces=['3']"), 1);
+    let titled = "show_window_title=true\n";
+    assert!(wider("taskbar", titled));
+    let width = |options: &str| show("taskbar", &format!("{titled}{options}")).0;
+    assert!(width("same_width=true") > width(""));
+    assert!(width("window_title_max_width=30") < width(""));
+    // Too little room leaves the icons.
+    assert_eq!(width("taskbar_max_width=60"), show("taskbar", "").0);
+    assert!(wider("taskbar", "follow_bar_height=true"));
+}
+
+#[test]
+fn the_dock_shows_in_the_bar_once() {
+    let state = json!({"windows":[{"id":1,"output":"DP-1","focused":true},{"id":2,"output":"DP-1"}]});
+    let count = |lane: &str, dock: &str| {
+        let text = format!(
+            "[bar.main]\nstart=[{lane}]\ncenter=[]\nend=[]\n[widget.mine]\ntype='dock'\n[dock]\n{dock}"
+        );
+        let (hits, _) = paint(&text, &state, &Status::default(), 600);
+        hits.iter().filter(|h| matches!(h.action, Action::Dock(_))).count()
+    };
+    assert_eq!(count("", ""), 0);
+    assert_eq!(count("", "in_bar=true"), 2);
+    assert_eq!(count("'mine'", "in_bar=true"), 2);
+    // Beside the dock itself, and also while that is off.
+    assert_eq!(count("'mine'", ""), 2);
+    assert_eq!(count("'mine'", "enabled=false"), 2);
+    assert_eq!(count("", "enabled=false\nin_bar=true"), 0);
+
+    // With the room around it.
+    let icon = |bar: u32, options: &str| {
+        let text = format!(
+            "[bar.main]\nthickness={bar}\nstart=['mine']\ncenter=[]\nend=[]\n[widget.mine]\ntype='dock'\n{options}"
+        );
+        let (hits, _) = paint(&text, &state, &Status::default(), 600);
+        hits.iter().find(|h| matches!(h.action, Action::Dock(0))).unwrap().w
+    };
+    assert_eq!((icon(30, ""), icon(50, "")), (30, 42));
+    let own = "follow_bar_height=false\nicon_size=24";
+    assert_eq!((icon(30, own), icon(50, own)), (36, 36));
+    // Never larger than the bar.
+    assert_eq!(icon(20, own), 32);
+}
+
+#[test]
+fn every_click_on_the_taskbar_lands_on_a_window_and_each_state_looks_its_own() {
+    let state = |what: &str| {
+        json!({"windows":[
+            {"id":1,"output":"DP-1","focused":what=="focused","minimized":what=="minimized"},
+            {"id":2,"output":"DP-1"},{"id":3,"output":"DP-1"}]})
+    };
+    for style in STYLES {
+        let text = format!(
+            "[bar.main]\nwidget_style='{style}'\nstart=['taskbar']\ncenter=[]\nend=[]\n[widget.taskbar]\nshow_active_indicator=false\nitem_spacing=9"
+        );
+        let show = |what: &str| paint(&text, &state(what), &Status::default(), 400);
+        let (hits, open) = show("");
+        let whole = hits.iter().find(|h| matches!(h.action, Action::Widget(_))).unwrap();
+        for x in whole.x..whole.x + whole.w {
+            let hit = hits.iter().find(|h| h.contains(x, whole.y + 9)).unwrap();
+            assert!(matches!(hit.action, Action::Task(_)), "{style}: {x}");
+        }
+        let (used, gone) = (show("focused").1, show("minimized").1);
+        assert!(open != used && open != gone && used != gone, "{style}");
+    }
 }
 
 #[test]

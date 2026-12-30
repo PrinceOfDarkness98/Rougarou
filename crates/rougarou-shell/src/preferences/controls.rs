@@ -62,6 +62,15 @@ impl Page {
         );
         if focus.is_some() {
             v.c.border([x, y, w, h], round, 2., settings.role("primary"));
+        } else if v.over([x, y, w, h]) {
+            v.c.border([x, y, w, h], round, 1., settings.role("primary"));
+        } else {
+            v.c.border(
+                [x, y, w, h],
+                round,
+                1.,
+                style::alpha(settings.role("outline"), 0.65),
+            );
         }
         let pad = if size == FONT_BODY { 11. } else { 7. };
         let middle = y + h / 2.;
@@ -72,7 +81,11 @@ impl Page {
                 FONT_TITLE,
                 left + FONT_TITLE / 2.,
                 middle,
-                settings.role("on_surface_variant"),
+                settings.role(if focus.is_some() {
+                    "primary"
+                } else {
+                    "on_surface_variant"
+                }),
             );
             left += FONT_TITLE + SPACE_SM;
         }
@@ -694,10 +707,12 @@ impl Page {
                     ("", tr("common.states.custom"), act(set(path, start))),
                 ];
                 let wide = v.strip_width(&items, SPACE_MD);
+                // What it follows has a number too.
+                let own = path[0] == "#" || self.store.own(path).is_some();
                 v.strip(
                     [x, y, wide, h],
                     &items,
-                    Some(usize::from(now.is_some())),
+                    Some(usize::from(own && now.is_some())),
                     card,
                     SPACE_MD,
                 );
@@ -897,13 +912,7 @@ impl Page {
 
     /// A button that opens the search popup.
     pub fn picker(&self, v: &mut View, [x, y, w, h]: Rect, label: &str, hint: &str, ask: Act) {
-        let (settings, hot) = (v.settings, v.over([x, y, w, h]));
-        v.c.fill(
-            [x, y, w, h],
-            [settings.radius(6.); 4],
-            settings.role(if hot { "hover" } else { "surface_variant" }),
-        );
-        let ink = settings.role(if hot { "on_hover" } else { "on_surface" });
+        let (settings, ink) = (v.settings, v.back([x, y, w, h], Variant::Default, true));
         v.text(
             if label.is_empty() { hint } else { label },
             (FONT_BODY, 400),
@@ -929,7 +938,7 @@ impl Page {
         pick: popups::Pick,
     ) {
         let ask = popups::Ask::menu(rect, items, chosen, pick);
-        v.select(rect, label, (FONT_BODY, SPACE_MD), 1., act(Act::Ask(ask)));
+        v.select(rect, label, (FONT_BODY, SPACE_MD), act(Act::Ask(ask)));
     }
 
     /// A colour: a role of the palette, one of its own, or none.
@@ -982,7 +991,7 @@ impl Page {
         } else {
             &now
         });
-        v.select(rect, "", (FONT_BODY, SPACE_MD), 1., act(Act::Ask(ask)));
+        let ink = v.select(rect, "", (FONT_BODY, SPACE_MD), act(Act::Ask(ask)));
         let dot = swatch.is_some() || now.is_empty();
         let from = SPACE_MD + if dot { 14. + SPACE_SM } else { 0. };
         v.text(
@@ -991,11 +1000,7 @@ impl Page {
             x + from,
             y + h / 2.,
             w - from - SPACE_MD - FONT_BODY - SPACE_XS,
-            v.settings.role(if v.over(rect) {
-                "on_hover"
-            } else {
-                "on_surface"
-            }),
+            ink,
         );
         if dot {
             let at = [x + SPACE_MD, y + (h - 14.) / 2., 14., 14.];
@@ -1166,18 +1171,13 @@ impl Page {
         ] {
             let rect = [left, y, TALL, h];
             let hot = on && v.over(rect);
-            if hot {
-                v.c.fill(rect, round, settings.role("hover"));
-            }
+            let ink = if hot { v.hover(rect, round) } else { settings.role("on_surface") };
             v.c.glyph(
                 style::glyph(glyph),
                 FONT_BODY,
                 left + TALL / 2.,
                 y + h / 2.,
-                style::alpha(
-                    settings.role(if hot { "on_hover" } else { "on_surface" }),
-                    if on { 1. } else { 0.55 },
-                ),
+                style::alpha(ink, if on { 1. } else { 0.55 }),
             );
             if on {
                 v.hits.push(super::super::bar::hit(
@@ -1658,22 +1658,7 @@ impl Page {
                         tall,
                     ];
                     let checked = on.contains(id);
-                    let settings = v.settings;
-                    let round = [settings.radius(6.); 4];
-                    v.c.fill(
-                        rect,
-                        round,
-                        if checked {
-                            settings.role("primary")
-                        } else if v.over(rect) {
-                            settings.role("hover")
-                        } else {
-                            style::alpha(settings.role("surface_variant"), 0.45)
-                        },
-                    );
-                    if !checked {
-                        v.c.border(rect, round, 1., style::alpha(settings.role("outline"), 0.5));
-                    }
+                    let ink = v.slab(rect, checked, v.over(rect));
                     let state = &self.looks;
                     let told = state.told.get(id).filter(|_| checked);
                     let sure = format!("linked-{id}");
@@ -1709,13 +1694,7 @@ impl Page {
                             text: words.join("  ·  "),
                         },
                     );
-                    let ink = settings.role(if checked {
-                        "on_primary"
-                    } else if v.over(rect) {
-                        "on_hover"
-                    } else {
-                        "on_surface"
-                    });
+                    let soft = if checked { ink } else { style::alpha(ink, 0.75) };
                     self.tick(v, rect[0] + SPACE_SM, rect[1] + tall / 2., checked);
                     let (left, room) = (
                         rect[0] + SPACE_SM + 20. + SPACE_SM,
@@ -1735,7 +1714,7 @@ impl Page {
                             FONT_CAPTION,
                             rect[0] + each - SPACE_MD,
                             rect[1] + tall / 2.,
-                            style::alpha(ink, 0.75),
+                            soft,
                         );
                     }
                     v.text(
@@ -1744,7 +1723,7 @@ impl Page {
                         left,
                         rect[1] + tall - SPACE_SM - v.height(FONT_CAPTION) / 2.,
                         room,
-                        style::alpha(ink, 0.75),
+                        soft,
                     );
                     let next: Vec<_> = if checked {
                         on.iter().filter(|t| *t != id).cloned().collect()
@@ -1762,7 +1741,7 @@ impl Page {
                     + catalog::templates().len().div_ceil(across) as f64 * (tall + SPACE_SM)
                     - SPACE_SM
             }
-            Control::Session | Control::Idle | Control::Filters => self.entries(v, row, x, y, w),
+            Control::Session | Control::Idle | Control::Filters | Control::Searches => self.entries(v, row, x, y, w),
             Control::Lanes => self.lanes(v, path, x, y, w),
             Control::BarPresets => self.bar_presets(v, [x, y, w]),
             Control::Styles => self.bar_styles(v, path, [x, y, w]),
@@ -1890,11 +1869,10 @@ impl Page {
                 let (first, name) = (add(&left[0].value), left[0].label.clone());
                 let ask = popups::Ask::menu(rect, left, "", add);
                 let run = (!full).then(|| act(Act::Ask(ask)));
-                v.select(
+                let ink = v.select(
                     rect,
                     "",
                     (FONT_CAPTION, SPACE_SM),
-                    1.,
                     run.unwrap_or_else(|| act(Act::Nothing)),
                 );
                 v.tool(
@@ -1911,7 +1889,7 @@ impl Page {
                     x + SPACE_SM,
                     y + 15.,
                     160.,
-                    v.settings.role("on_surface"),
+                    ink,
                 );
                 end += 200. + 30. + 2. * SPACE_SM;
             }
@@ -2199,6 +2177,7 @@ impl Page {
         let label = tr(match row.control {
             Control::Session => "settings.session-actions.add",
             Control::Idle => "settings.idle.behavior.add",
+            Control::Searches => "settings.widgets.search-action.add",
             _ => "settings.notifications.filter.add",
         });
         // A new button works as it is; the others are set up first.
@@ -2377,6 +2356,7 @@ fn hiding() -> Vec<(Value, String)> {
 pub fn summary(control: &Control, (name, entry): &(String, toml::Table)) -> String {
     let word = |key: &str| entry.get(key).map(text).unwrap_or_default();
     match control {
+        Control::Searches => [word("name"), word("pattern")].join("   "),
         Control::Session => {
             let (action, label) = (word("action"), word("label"));
             if !label.is_empty() {

@@ -8,6 +8,8 @@ pub(crate) struct TitleBar {
     /// Output-local.
     pub geometry: Rectangle<i32, Logical>,
     pub titles: Vec<String>,
+    /// The application of each title.
+    pub app_ids: Vec<String>,
     pub active: usize,
     /// Drawn in the focus ring's colour, as the ring's top edge.
     pub focused: bool,
@@ -16,6 +18,8 @@ pub(crate) struct TitleBar {
     pub buttons: bool,
     /// The button under the pointer, if any.
     pub hovered: Option<BarPart>,
+    /// Its window fills the screen, so the middle button puts it back.
+    pub maximized: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,28 +83,8 @@ impl Rougarou {
         monitor: &Scroller,
         mut visit: impl FnMut(&Workspace, BarKey, &[Window], usize) -> std::ops::ControlFlow<T>,
     ) -> Option<T> {
-        let workspace = monitor.active();
-        for group in &workspace.tab_groups {
-            if let std::ops::ControlFlow::Break(value) = visit(
-                workspace,
-                BarKey::TabGroup(group.id),
-                &group.windows,
-                group.active,
-            ) {
-                return Some(value);
-            }
-        }
-        for window in &workspace.windows {
-            if workspace.tab_group_index(window).is_none()
-                && let std::ops::ControlFlow::Break(value) = visit(
-                    workspace,
-                    BarKey::Window(window.id()),
-                    std::slice::from_ref(window),
-                    0,
-                )
-            {
-                return Some(value);
-            }
+        if let Some(value) = Self::visit_workspace_bars(monitor.active(), &mut visit) {
+            return Some(value);
         }
         if let Some((window, home)) = self.dragged_from_elsewhere(monitor) {
             let flow = match home.tab_group_index(window) {
@@ -121,6 +105,35 @@ impl Rougarou {
                 ),
             };
             if let std::ops::ControlFlow::Break(value) = flow {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    fn visit_workspace_bars<T>(
+        workspace: &Workspace,
+        visit: &mut impl FnMut(&Workspace, BarKey, &[Window], usize) -> std::ops::ControlFlow<T>,
+    ) -> Option<T> {
+        for group in &workspace.tab_groups {
+            if let std::ops::ControlFlow::Break(value) = visit(
+                workspace,
+                BarKey::TabGroup(group.id),
+                &group.windows,
+                group.active,
+            ) {
+                return Some(value);
+            }
+        }
+        for window in &workspace.windows {
+            if workspace.tab_group_index(window).is_none()
+                && let std::ops::ControlFlow::Break(value) = visit(
+                    workspace,
+                    BarKey::Window(window.id()),
+                    std::slice::from_ref(window),
+                    0,
+                )
+            {
                 return Some(value);
             }
         }
@@ -152,11 +165,11 @@ impl Rougarou {
             if title.is_empty() { app_id } else { title }
         };
         let mut bars = Vec::new();
-        self.visit_bars(monitor, |workspace, key, windows, active| {
+        let mut visit = |workspace: &Workspace, key, windows: &[Window], active| {
             if let Some(shown) = windows.get(active)
                 && has_bar(workspace, shown, &self.config)
                 && let Some(surface) = window_surface(shown)
-                && let Some(element_geo) = monitor.space.element_geometry(shown)
+                && let Some(element_geo) = monitor.drawn_geometry(shown)
             {
                 let root = Id::from_wayland_resource(&surface);
                 let mut geometry = bar_outer_rectangle(element_geo, height);
@@ -171,13 +184,22 @@ impl Rougarou {
                     root,
                     geometry,
                     titles: windows.iter().map(title).collect(),
+                    app_ids: windows
+                        .iter()
+                        .map(|window| crate::screencopy::window_metadata(window).1)
+                        .collect(),
                     active,
                     buttons,
                     hovered,
+                    maximized: workspace.is_floating(shown) && self.scroller.fills_screen(shown),
                 });
             }
             std::ops::ControlFlow::<()>::Continue(())
-        });
+        };
+        self.visit_bars(monitor, &mut visit);
+        if let Some(slide) = &monitor.slide {
+            Self::visit_workspace_bars(&monitor.workspaces[slide.from], &mut visit);
+        }
         bars
     }
 
@@ -220,12 +242,16 @@ impl Rougarou {
         let monitor = self.monitor_at(position)?;
         let height = bar_height(&self.config);
         let buttons = self.config.appearance.titlebars;
+        // A bar is no part of its window's surface, so only its place in the
+        // stack tells whether what else is here covers it or lies behind it.
+        let stacked = |window: &Window| monitor.space.elements().position(|other| other == window);
         let covering = monitor
             .space
             .element_under(position)
-            .map(|(window, _)| window);
+            .and_then(|(window, _)| stacked(window));
+        let mut topmost = None;
 
-        self.visit_bars(monitor, |ws, _, windows, active| {
+        self.visit_bars::<()>(monitor, |ws, _, windows, active| {
             let Some(shown) = windows.get(active) else {
                 return std::ops::ControlFlow::Continue(());
             };
@@ -240,22 +266,25 @@ impl Rougarou {
             if !geometry.to_f64().contains(position) {
                 return std::ops::ControlFlow::Continue(());
             }
-            if covering.is_some_and(|window| !windows.contains(window)) {
-                return std::ops::ControlFlow::Break(None);
+            let level = stacked(shown);
+            if level < covering || topmost.as_ref().is_some_and(|(above, _)| *above > level) {
+                return std::ops::ControlFlow::Continue(());
             }
             let relative = (position.x - f64::from(geometry.loc.x)).max(0.0);
             let titles_width = geometry.size.w - bar_buttons_width(buttons, geometry.size.h);
-            if relative >= f64::from(titles_width) {
+            let hit = if relative >= f64::from(titles_width) {
                 let part = bar_button_at(relative - f64::from(titles_width), geometry.size.h);
-                return std::ops::ControlFlow::Break(Some((shown.clone(), part)));
-            }
-            let hit = tab_index_at(relative, titles_width, windows.len())
-                .and_then(|index| windows.get(index))
-                .cloned()
-                .map(|window| (window, BarPart::Title));
-            std::ops::ControlFlow::Break(hit)
-        })
-        .flatten()
+                Some((shown.clone(), part))
+            } else {
+                tab_index_at(relative, titles_width, windows.len())
+                    .and_then(|index| windows.get(index))
+                    .cloned()
+                    .map(|window| (window, BarPart::Title))
+            };
+            topmost = Some((level, hit));
+            std::ops::ControlFlow::Continue(())
+        });
+        topmost.and_then(|(_, hit)| hit)
     }
 
     /// Light up the titlebar button under `position`. Nothing lights up while
@@ -268,6 +297,41 @@ impl Rougarou {
                 .filter(|(_, part)| *part != BarPart::Title)
                 .map(|(window, part)| (window.id(), part))
         };
+    }
+
+    /// A right click on a bar, its window already focused.
+    pub(crate) fn open_window_menu(&mut self, window: &Window, position: Point<f64, Logical>) {
+        let Some(monitor) = self.monitor_showing(window) else {
+            return;
+        };
+        let Some(screen) = monitor.space.output_geometry(&monitor.output) else {
+            return;
+        };
+        let workspace = monitor.active();
+        let local = position - screen.loc.to_f64();
+        let floats = workspace.is_floating(window);
+        let own = self.scroller.manual_floating.get(&window.id());
+        let menu = crate::ipc::WindowMenu {
+            kind: "window-menu",
+            id: window.id(),
+            output: monitor.name.clone(),
+            x: local.x,
+            y: local.y,
+            maximized: if floats {
+                self.scroller.fills_screen(window)
+            } else {
+                own.is_some_and(|own| own.maximized)
+            },
+            floating: (workspace.layout != LayoutMode::Floating).then_some(floats),
+        };
+        self.ipc.open_window_menu(&menu);
+    }
+
+    pub(crate) fn focused_window_id(&self) -> Option<usize> {
+        let monitor = self
+            .scroller
+            .monitor(self.scroller.focused_output.as_deref()?)?;
+        monitor.active().focused_window().map(Window::id)
     }
 
     /// The window whose title is under `position`: a tab of a group, or a

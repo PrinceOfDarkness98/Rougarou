@@ -1272,6 +1272,8 @@
             "runtime": "Runtime",
             "taskbar": {
               "grouping": "Grouping",
+              "titles": "Titles",
+              "clicks": "Clicks",
               "windows": "Windows",
               "workspace-labels": "Workspace Labels"
             },
@@ -1361,6 +1363,9 @@
         "system-services": "System"
       },
       "groups": {
+        "workspaces": "Workspaces",
+        "shell": "Shell",
+        "wallpaper": "Wallpaper",
         "rougarou-keys-commands": "Custom Commands",
         "rougarou-keys-file": "Config File",
         "rougarou-keys-focus": "Focus & Move",
@@ -1382,21 +1387,17 @@
         "rougarou-rules": "Opening Windows",
         "rougarou-input": "Mouse, Touch & Pen",
         "panel-surfaces": "Panels",
-        "rougarou-overview": "Overview",
+        "rougarou-overview": "Overview & Switcher",
         "rougarou-scratchpad": "{name}",
         "rougarou-scratchpads": "All scratchpads",
         "rougarou-status": "Rougarou",
         "rougarou-tiling": "Tiling",
-        "rougarou-tiling-scrolling": "Scrolling",
-        "rougarou-tiling-master-stack": "Master and stack",
-        "rougarou-tiling-dwindle": "Dwindle",
-        "rougarou-tiling-monocle": "Monocle",
+        "rougarou-tiling-layouts": "Layout Options",
         "panel-keys": "In-Panel Navigation",
         "default-apps": "Opens with",
         "accessibility": "Accessibility",
         "audio": "Audio",
         "authentication": "Authentication",
-        "automation": "Automation",
         "battery": "Battery",
         "behavior": "Behavior",
         "borders": "Borders",
@@ -1404,17 +1405,14 @@
         "built-in": "Colors for other apps",
         "calendar-accounts": "Accounts",
         "calendar-reminders": "Reminders",
-        "capsules": "Widget Style",
+        "widget-defaults": "Widget Defaults",
         "clipboard": "Clipboard",
         "presets": "Presets",
         "dead-zone": "Dead Zone",
-        "directories": "Directories",
-        "display": "Display",
         "desktop-theme": "Desktop Theme",
-        "effects": "Effects",
+        "highlights": "Highlights",
         "shadows": "Shadows",
-        "blur": "Blur",
-        "transparency": "Transparency",
+        "transparency": "Transparency & Blur",
         "windows": "Windows",
         "filtering": "Filtering",
         "focus-styling": "Focus Styling",
@@ -1422,7 +1420,6 @@
         "general": "General",
         "history": "History",
         "home": "Home",
-        "hot-corners": "Hot Corners",
         "idle": "Idle",
         "interface": "Interface",
         "kinds": "Kinds",
@@ -1436,7 +1433,6 @@
         "monitor-polling": "Poll Intervals",
         "monitor-thresholds": "Highlight Thresholds",
         "monitors": "Monitors",
-        "motion": "Motion",
         "navigation": "Navigation",
         "network": "Network",
         "night-light": "Night Light",
@@ -1453,23 +1449,21 @@
         "machine-updates": "Software Updates",
         "profile": "Profile",
         "providers": "Providers",
-        "screen-corners": "Screen Corners",
+        "screen-corners": "Corners",
         "screen-time": "Screen Time",
         "screenshot-annotation": "Annotation",
         "screenshot-capture": "Capture",
         "screenshot-output": "Output",
         "session-panel": "Session Panel",
-        "shape": "Shape",
+        "shape": "Background",
         "theme": "Light and dark",
-        "toasts": "Toasts",
-        "transition": "Transition",
         "weather": "Weather",
         "widget-list": "Widget List",
         "widgets": "Widgets",
-        "icons": "Icons",
-        "window-switcher": "Window Switcher"
+        "icons": "Icons"
       },
       "sections": {
+        "animations": "Animations",
         "monitoring": "Monitoring & Hooks",
         "appearance": "Themes & Wallpaper",
         "apps": "Default Apps",
@@ -1627,6 +1621,21 @@
       },
       "panel-position": {
         "auto": "Follow Bar"
+      },
+      "slide-direction": {
+        "horizontal": "Horizontal",
+        "vertical": "Vertical"
+      },
+      "surface-style": {
+        "follow": "Follow the Bar",
+        "none": "None",
+        "capsule": "Capsule",
+        "tint": "Tint",
+        "box": "Outline",
+        "underline": "Underline",
+        "raised": "Raised",
+        "glass": "Glass",
+        "solid": "Solid"
       },
       "screen-position": {
         "bottom-center": "Bottom Center",
@@ -2040,19 +2049,19 @@
           },
           "scrolling": {
             "column-width": {
-              "label": "Column width",
+              "label": "Column width in Scrolling",
               "description": "Share of the screen width a new column takes."
             },
             "preset-column-widths": {
-              "label": "Preset column widths",
+              "label": "Preset column widths in Scrolling",
               "description": "What the Cycle column width shortcut steps through, in order. Drag one, or type a share such as 40% or 1/3."
             },
             "center-focused-column": {
-              "label": "Center focused column",
+              "label": "Center focused column in Scrolling",
               "description": "Keep the focused column in the middle, instead of scrolling only far enough to show it."
             },
             "lone-window-full-width": {
-              "label": "Full width for a lone window",
+              "label": "Full width for a lone window in Scrolling",
               "description":
                   "A workspace's only window takes the whole width until a second one opens. Smart gaps does this too."
             }
@@ -2079,11 +2088,11 @@
           },
           "dwindle": {
             "split-ratio": {
-              "label": "Split size",
+              "label": "Split size in Dwindle",
               "description": "Share each split gives the window it makes room for."
             },
             "split": {
-              "label": "Split direction",
+              "label": "Split direction in Dwindle",
               "description":
                   "Alternate cuts side by side, then above and below. Longest side cuts across the longer side, which suits ultrawide and portrait screens.",
               "options": {
@@ -2094,7 +2103,7 @@
           },
           "monocle": {
             "gaps": {
-              "label": "Gaps",
+              "label": "Gaps in Monocle",
               "description": "Keep the window gaps around the window; off fills the screen."
             }
           },
@@ -2135,7 +2144,7 @@
           "titlebars": {
             "label": "Titlebars",
             "description":
-                "Rougarou draws a titlebar with float and close buttons on each window that lets it. Drag it to move the window, double-click it to float or tile. Off, windows get no titlebar at all. Apps with a header bar built in, like GNOME apps, keep theirs either way."
+                "Rougarou draws a titlebar with minimize, float and close buttons on each window that lets it. Drag it to move the window, double-click it to float or tile, or to maximize in the floating layout. Off, windows get no titlebar at all. Apps with a header bar built in, like GNOME apps, keep theirs either way."
           },
           "titlebar-height": {
             "label": "Titlebar height",
@@ -2143,7 +2152,7 @@
           },
           "titlebar-color": {
             "label": "Titlebar color",
-            "description": "Unfocused titlebars, as #rrggbb. The focused one takes the focus ring color."
+            "description": "As #rrggbb. The focused window's titlebar takes on a hint of the focus ring color."
           },
           "corner-radius": {
             "label": "Window corner radius",
@@ -2212,6 +2221,22 @@
           }
         },
         "animations": {
+          "workspaces": {
+            "label": "Slide Workspaces",
+            "description": "Switching pushes one workspace out and the next one in."
+          },
+          "workspace-direction": {
+            "label": "Direction",
+            "description": "Horizontal brings the next workspace in from the right, vertical from below."
+          },
+          "workspace-duration-ms": {
+            "label": "Slide Duration",
+            "description": "In milliseconds."
+          },
+          "enabled": {
+            "label": "Animate Windows",
+            "description": "Windows glide when they move and fade in when they open. Also for scratchpads and the overview."
+          },
           "duration-ms": {
             "label": "Window animation duration",
             "description": "In milliseconds."
@@ -2223,7 +2248,7 @@
         },
         "overview": {
           "zoom": {
-            "label": "Zoom",
+            "label": "Overview zoom",
             "description": "How far the workspaces shrink when the overview opens."
           },
           "scratchpad-position": {
@@ -2252,7 +2277,7 @@
           "app-id": {
             "label": "App ID",
             "description":
-                "The window Rougarou treats as this scratchpad. It must match the app's ID, and no two scratchpads can share one. Terminals usually need one set in the command, such as kitty --class.",
+                "The ID of the window this scratchpad starts. It must match the app's ID, and no two scratchpads can share one. Terminals usually need one set in the command, such as kitty --class.",
             "placeholder": "rougarou-terminal"
           },
           "edge": {
@@ -2379,12 +2404,12 @@
       },
       "appearance": {
         "animation-speed": {
-          "description": "Speed multiplier for shell and window animations",
+          "description": "Speed multiplier for the shell",
           "label": "Animation Speed"
         },
         "animations": {
-          "description": "Shell and window animations",
-          "label": "Animations"
+          "description": "Panels, menus, notifications, the bar and the dock",
+          "label": "Animate the Shell"
         },
         "app-icon-color": {
           "description": "Palette color used when colorizing application icons",
@@ -2397,6 +2422,34 @@
         "button-borders": {
           "description": "Draw outlines around buttons throughout the shell",
           "label": "Button Borders"
+        },
+        "surface-style-settings": {
+          "label": "Settings",
+          "description": "Style of what is selected, hovered or clickable in the settings window"
+        },
+        "surface-style-control-center": {
+          "label": "Control Center",
+          "description": "Style of what is selected, hovered or clickable in the Control Center"
+        },
+        "surface-style-launcher": {
+          "label": "Launcher",
+          "description": "Style of what is selected, hovered or clickable in the launcher"
+        },
+        "surface-style-dock": {
+          "label": "Dock",
+          "description": "Style of what is selected, hovered or clickable in the dock"
+        },
+        "surface-style-popups": {
+          "label": "Menus & Other Panels",
+          "description": "Style of what is selected, hovered or clickable in menus, the clipboard, the shelf, the session menu and the window switcher"
+        },
+        "surface-style-notifications": {
+          "label": "Notifications",
+          "description": "Style of what is selected, hovered or clickable in notifications"
+        },
+        "surface-style-osd": {
+          "label": "On-Screen Display",
+          "description": "Style of what is selected, hovered or clickable in the volume and brightness display"
         },
         "card-borders": {
           "description": "Draw outlines around section cards inside panels and the settings window",
@@ -2643,8 +2696,12 @@
           "label": "Bar Presets"
         },
         "widget-style": {
-          "description": "How widgets look that have no style of their own",
+          "description": "Widgets use it unless they have a style of their own. Selected and hovered things in the rest of the shell follow it too",
           "label": "Default Style"
+        },
+        "widget-look": {
+          "description": "Whether widgets are little drawings or plain icons, unless they have a look of their own",
+          "label": "Default Look"
         },
         "widget-color": {
           "description":
@@ -2806,6 +2863,11 @@
         "icon-size": {
           "description": "Size of dock icons in pixels",
           "label": "Icon Size"
+        },
+        "in-bar": {
+          "description":
+              "Move everything in the dock into the bar. Drag the Dock widget on the Bar page to choose its place. To have both, leave this off and add that widget",
+          "label": "Dock to Bar"
         },
         "inactive-icon-opacity": {
           "description": "Opacity of unfocused dock icons",
@@ -4070,6 +4132,10 @@
           "description": "Include the mouse pointer in screenshots",
           "label": "Show Cursor"
         },
+        "settings-show-advanced": {
+          "label": "Show Advanced Settings",
+          "description": "Show every setting there is. Search finds the hidden ones either way"
+        },
         "settings-expand-all-groups": {
           "description": "Open every settings group expanded instead of only the first one on each page",
           "label": "Expand All Settings Groups"
@@ -4213,7 +4279,7 @@
           "label": "Animate on Startup"
         },
         "transitions": {
-          "description": "Effects available when changing wallpaper (one is picked at random per change)",
+          "description": "Effects available when changing wallpaper (one is picked at random per change). With none picked it changes at once",
           "label": "Transition Effects"
         }
       }
@@ -4260,6 +4326,16 @@
       }
     },
     "widgets": {
+      "search-action": {
+        "add": "Add Search Action",
+        "name": "Name",
+        "pattern": "Typed first",
+        "pattern-placeholder": "Such as ? or !w",
+        "command": "Command",
+        "command-placeholder": "%s is what you typed, %u the same for a web address",
+        "regex": "Regular expression, with \\0 to \\9 in the command",
+        "terminal": "Run in a terminal"
+      },
       "actions": {
         "command-placeholder": "Shell command",
         "commands": {
@@ -4747,6 +4823,24 @@
         "value": "Value"
       },
       "options": {
+        "den-icon": "Icon",
+        "den-text": "Title",
+        "den-both": "Icon and title",
+        "den-icons": "Icons",
+        "den-list": "List",
+        "den-tree": "Tree",
+        "den-favorites": "Favorites",
+        "den-recent": "Recently used",
+        "den-all": "All",
+        "den-left": "Left",
+        "den-right": "Right",
+        "den-top": "Top",
+        "den-bottom": "Bottom",
+        "den-round": "Round",
+        "den-square": "Square",
+        "den-hidden": "Hidden",
+        "den-profile": "With the profile",
+        "den-search": "With the search",
         "pills": "Pills",
         "after": "After",
         "always": "Always",
@@ -4824,9 +4918,207 @@
         "symbol-contrast": "Half Circle",
         "symbol-sun-moon": "Sun and Moon",
         "mark-line": "Line",
-        "mark-dot": "Dot"
+        "mark-dot": "Dot",
+        "sort-desktop": "As on the Desktop",
+        "sort-opened": "Oldest First",
+        "sort-app": "By App",
+        "sort-title": "By Title",
+        "group-list": "Lists Them",
+        "group-cycle": "Takes Turns",
+        "middle-none": "Widget Settings",
+        "middle-launch": "Opens a New Window",
+        "middle-close": "Closes",
+        "middle-minimize": "Minimizes"
       },
       "settings": {
+        "den-display": {
+          "label": "Button Shows",
+          "description": "What the button in the bar shows. A bar at the side always shows the icon"
+        },
+        "den-label": {
+          "label": "Title",
+          "description": "The text on the button"
+        },
+        "den-view": {
+          "label": "Show Applications As",
+          "description": "Icons side by side, one long list, or a tree with the categories in it"
+        },
+        "den-default-section": {
+          "label": "Open On",
+          "description": "What the menu shows first. While that is empty it shows all applications"
+        },
+        "den-recent-count": {
+          "label": "Recently Used Items",
+          "description": "How many applications are under Recently Used. 0 takes it out of the menu"
+        },
+        "den-recent-favorites": {
+          "label": "Favorites in Recently Used",
+          "description": "Also list favorites there"
+        },
+        "den-hover-categories": {
+          "label": "Switch by Pointing",
+          "description": "Open a category by pointing at it, without a click"
+        },
+        "den-stay-open": {
+          "label": "Stay Open",
+          "description": "Keep the menu open when you click somewhere else. Escape and its button still close it"
+        },
+        "den-sort-categories": {
+          "label": "Sort Categories",
+          "description": "List the categories by name"
+        },
+        "den-show-generic-names": {
+          "label": "Generic Names",
+          "description": "Name applications by what they are, such as Web Browser"
+        },
+        "den-show-descriptions": {
+          "label": "Descriptions",
+          "description": "A line below each application that says what it does. Icons have no room for it"
+        },
+        "den-show-tooltips": {
+          "label": "Tooltips",
+          "description": "Say what an application does when you rest the pointer on it"
+        },
+        "den-show-category-names": {
+          "label": "Category Names",
+          "description": "Name the categories. Without names there are only icons"
+        },
+        "den-category-position": {
+          "label": "Categories At",
+          "description": "Where the categories are, beside or across the list"
+        },
+        "den-profile-position": {
+          "label": "Profile At",
+          "description": "Which end your name and picture are at"
+        },
+        "den-profile-shape": {
+          "label": "Profile Picture",
+          "description": "The shape of your picture, or no profile at all"
+        },
+        "den-search-position": {
+          "label": "Search At",
+          "description": "Which end the search field is at"
+        },
+        "den-commands-position": {
+          "label": "Command Buttons",
+          "description": "Which row the buttons for settings, locking and so on are in"
+        },
+        "den-app-icon-size": {
+          "label": "Application Icons",
+          "description": "How large they are. 0 hides them"
+        },
+        "den-category-icon-size": {
+          "label": "Category Icons",
+          "description": "How large they are. 0 hides them"
+        },
+        "den-menu-width": {
+          "label": "Menu Width",
+          "description": "How wide the menu is"
+        },
+        "den-menu-height": {
+          "label": "Menu Height",
+          "description": "How high the menu is"
+        },
+        "den-menu-opacity": {
+          "label": "Background Opacity",
+          "description": "How solid the background is, compared with other panels"
+        },
+        "den-confirm-session": {
+          "label": "Ask First",
+          "description": "Ask before logging out, restarting, shutting down, suspending or hibernating. After a minute without an answer it goes ahead"
+        },
+        "den-command-settings": {
+          "label": "Settings",
+          "description": "A button in the menu"
+        },
+        "den-run-settings": {
+          "label": "Settings Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-lock": {
+          "label": "Lock Screen",
+          "description": "A button in the menu"
+        },
+        "den-run-lock": {
+          "label": "Lock Screen Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-switch-user": {
+          "label": "Switch User",
+          "description": "Goes to the login screen. Your login manager has to support that"
+        },
+        "den-run-switch-user": {
+          "label": "Switch User Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-logout": {
+          "label": "Log Out",
+          "description": "A button in the menu"
+        },
+        "den-run-logout": {
+          "label": "Log Out Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-restart": {
+          "label": "Restart",
+          "description": "A button in the menu"
+        },
+        "den-run-restart": {
+          "label": "Restart Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-shutdown": {
+          "label": "Shut Down",
+          "description": "A button in the menu"
+        },
+        "den-run-shutdown": {
+          "label": "Shut Down Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-suspend": {
+          "label": "Suspend",
+          "description": "A button in the menu"
+        },
+        "den-run-suspend": {
+          "label": "Suspend Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-hibernate": {
+          "label": "Hibernate",
+          "description": "A button in the menu"
+        },
+        "den-run-hibernate": {
+          "label": "Hibernate Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-session": {
+          "label": "Session Menu",
+          "description": "Opens the menu with all ways to leave"
+        },
+        "den-run-session": {
+          "label": "Session Menu Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-edit-apps": {
+          "label": "Edit Applications",
+          "description": "Opens MenuLibre, or the program you choose below"
+        },
+        "den-run-edit-apps": {
+          "label": "Edit Applications Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-command-profile": {
+          "label": "Edit Profile",
+          "description": "Also what a click on your name does"
+        },
+        "den-run-profile": {
+          "label": "Edit Profile Runs",
+          "description": "A command of your own instead. Leave it empty for the usual one"
+        },
+        "den-search-actions": {
+          "label": "Search Actions",
+          "description": "What else the search does. ?wolves searches the web for wolves"
+        },
         "notification-badge": {
           "description": "How the bell says that something is waiting",
           "label": "Unread Badge"
@@ -5181,6 +5473,38 @@
           "description": "Scale of taskbar application icons relative to their default size",
           "label": "Icon Scale"
         },
+        "sort": {
+          "description": "The order of the windows. As on the desktop, minimized ones go last",
+          "label": "Sort Windows"
+        },
+        "only-minimized": {
+          "description": "Leave out every window that is not minimized",
+          "label": "Only Minimized"
+        },
+        "same-width": {
+          "description": "Every title takes the same room, so nothing moves when one changes",
+          "label": "Same Width"
+        },
+        "group-apps": {
+          "description": "Several windows of an app share one icon that says how many there are",
+          "label": "Combine Windows"
+        },
+        "group-click": {
+          "description": "What clicking several windows of an app does: show a list to choose from, or go to the next one",
+          "label": "Clicking Combined Windows"
+        },
+        "click-minimizes": {
+          "description": "Clicking the window that is in use minimizes it",
+          "label": "Click to Minimize"
+        },
+        "middle-click": {
+          "description": "What the middle mouse button does to a window",
+          "label": "Middle Click"
+        },
+        "follow-bar-height": {
+          "description": "Icons grow and shrink with the bar instead of having a size of their own",
+          "label": "Follow Bar Height"
+        },
         "icon-size": {
           "description": "Icon size in pixels",
           "label": "Icon Size"
@@ -5212,7 +5536,8 @@
           "label": "Interface"
         },
         "item-spacing": {
-          "description": "Space between taskbar items when workspace grouping is off",
+          "description": "Space between taskbar items",
+          "dock-description": "Space between the apps",
           "label": "Item Spacing"
         },
         "label": {
@@ -5314,7 +5639,7 @@
           "description": "Tray item IDs that stay visible in the bar when drawer mode is enabled",
           "label": "Pinned Items",
           "taskbar-description":
-              "Desktop apps that stay on the taskbar when not running; ignored while Group by Workspace is on",
+              "Desktop apps that stay on the taskbar when not running",
           "taskbar-label": "Pinned Apps"
         },
         "pinned-opacity": {
@@ -5525,6 +5850,7 @@
         }
       },
       "types": {
+        "den": "Den",
         "active-window": "Active Window",
         "audio-visualizer": "Audio Visualizer",
         "battery": "Battery",
@@ -5535,6 +5861,7 @@
         "clock": "Clock",
         "control-center": "Control Center",
         "custom-button": "Custom Button",
+        "dock": "Dock",
         "keyboard-layout": "Keyboard Layout",
         "launcher": "Launcher",
         "lock-keys": "Lock Keys",

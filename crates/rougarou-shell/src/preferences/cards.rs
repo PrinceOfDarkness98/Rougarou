@@ -3,7 +3,7 @@ use super::super::{
     bar,
     draw::Rect,
     style::{self, *},
-    view::{Variant, View},
+    view::{self, Variant, View},
 };
 use super::{
     Act, Page,
@@ -42,7 +42,7 @@ impl Page {
     }
 
     pub fn everything(&self) -> bool {
-        self.store.on("shell.settings_expand_all_groups")
+        self.changed_only || self.store.on("shell.settings_expand_all_groups")
     }
 
     /// The groups to choose from, a line for each section. Returns where they end.
@@ -51,11 +51,7 @@ impl Page {
             return y;
         }
         let settings = v.settings;
-        let (now, all, accent) = (
-            self.tab(groups),
-            self.everything(),
-            settings.role("primary"),
-        );
+        let (now, all) = (self.tab(groups), self.everything());
         let widest = if groups.len() > 1 {
             groups
                 .iter()
@@ -100,18 +96,13 @@ impl Page {
                 }
                 let rect = [left, y, wide, SMALL];
                 let on = !all && id == now;
-                let ink = settings.role(if on { "primary" } else { "on_surface" });
-                v.tab(rect, on);
+                let (ink, icon) = v.tab(rect, on);
                 v.c.glyph(
                     style::glyph(super::keys::emblem(&group[0].group).unwrap_or("settings")),
                     FONT_BODY,
                     left + SPACE_MD + FONT_BODY / 2.,
                     y + SMALL / 2.,
-                    if on {
-                        accent
-                    } else {
-                        settings.role("on_surface_variant")
-                    },
+                    icon,
                 );
                 v.c.write(
                     &line,
@@ -168,26 +159,25 @@ impl Page {
             settings.role("on_surface_variant"),
             settings.role("primary"),
         );
+        // Beside the first of its lines, all of them in the middle.
+        let lead = x + FONT_TITLE + SPACE_SM;
+        let named = if title.is_empty() {
+            0.
+        } else {
+            v.c.line(v.font(FONT_CAPTION, 700), title, Some(w * 0.5)).w + SPACE_MD
+        };
+        let words = v.c.block(v.font(FONT_CAPTION, 400), text, x + w - lead - named, 2);
+        let y = y + ((h - words.h) / 2.).max(0.);
+        let middle = y + v.height(FONT_CAPTION) / 2.;
         v.c.glyph(
             style::glyph("info-circle"),
             FONT_TITLE,
             x + FONT_TITLE / 2.,
-            y + h / 4.,
+            middle,
             accent,
         );
-        let mut from = x + FONT_TITLE + SPACE_SM;
-        if !title.is_empty() {
-            from += v.text(
-                title,
-                (FONT_CAPTION, 700),
-                from,
-                y + h / 4.,
-                w * 0.5,
-                settings.role("on_surface"),
-            ) + SPACE_MD;
-        }
-        let words = v.c.block(v.font(FONT_CAPTION, 400), text, x + w - from, 2);
-        v.c.write(&words, from, y, quiet);
+        v.text(title, (FONT_CAPTION, 700), lead, middle, w * 0.5, settings.role("on_surface"));
+        v.c.write(&words, lead + named, y, quiet);
     }
 
     pub fn tip(&self, at: Rect, row: &Row) {
@@ -270,18 +260,7 @@ impl Page {
                     }
                     top + SPACE_XS
                 },
-                |end| {
-                    let rect = [x, start, w, end - start];
-                    let round = [settings.radius(14.); 4];
-                    c.fill(
-                        rect,
-                        round,
-                        style::alpha(settings.role("surface_variant"), 0.58),
-                    );
-                    if settings.shell.card_borders {
-                        c.border(rect, round, 1., settings.role("outline"));
-                    }
-                },
+                |end| view::card(c, settings, [x, start, w, end - start], 14., 0.66),
             ) + GAP;
         }
         if rows.is_empty() { y } else { at - GAP }
@@ -399,17 +378,7 @@ impl Page {
                 };
                 self.block(v, row, x + PAD, at, w - 2. * PAD - after) + PAD
             },
-            |end| {
-                let round = [settings.radius(10.); 4];
-                c.fill(
-                    [x, y, w, end - y],
-                    round,
-                    style::alpha(settings.role("surface_variant"), 0.42),
-                );
-                if settings.shell.card_borders {
-                    c.border([x, y, w, end - y], round, 1., settings.role("outline"));
-                }
-            },
+            |end| view::card(c, settings, [x, y, w, end - y], 10., 0.52),
         );
         self.tip([x, y, w, end - y], row);
         end
