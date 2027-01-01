@@ -28,11 +28,14 @@
   libxkbcommon,
   pam,
   pango,
+  pipewire,
+  pulseaudio,
   seatd,
   shared-mime-info,
   systemd,
   tzdata,
   wayland,
+  wireplumber,
   libx11,
   libxcb,
   libxcursor,
@@ -58,8 +61,11 @@ let
     dbus
     glib
     gnome-keyring
+    pipewire
     procps
+    pulseaudio
     systemd
+    wireplumber
     xwayland
   ];
 

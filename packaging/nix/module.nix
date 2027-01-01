@@ -27,7 +27,10 @@ in
 
     security.polkit.enable = lib.mkDefault true;
     services.gnome.gnome-keyring.enable = lib.mkDefault true;
-    services.pipewire.enable = lib.mkDefault true;
+    services.pipewire = {
+      enable = lib.mkDefault true;
+      pulse.enable = lib.mkDefault true;
+    };
 
     xdg.portal = {
       enable = lib.mkDefault true;
