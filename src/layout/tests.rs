@@ -939,6 +939,11 @@ fn stacked_rows_preserve_weights_and_move_with_windows() {
     let weights = resized_row_weights(&[106.0, 164.0], 0, 1000.0, MIN_ROW_HEIGHT).unwrap();
     let rows = stacked_rows(0, 300, &weights, 10, MIN_ROW_HEIGHT);
     assert_eq!([rows[0].size.h, rows[1].size.h], [222, 48]);
+    // Three rows with two adjacent short rows (e.g. reduced by titlebars) must not panic.
+    let short_pair = resized_row_weights(&[576.0, 24.0, 24.0], 1, 10.0, MIN_ROW_HEIGHT).unwrap();
+    assert_eq!(short_pair, [528.0, 0.0, 0.0]);
+    // Zero-width work area (e.g. exclusive layer-shell covering the output) must not panic.
+    assert!(column_width(0, 0.5, 0) >= 1);
 
     let mut columns = vec![
         Column {
@@ -1335,6 +1340,7 @@ fn scratchpad_geometry_uses_percentages_and_each_edge() {
         command: vec!["kitty".into()],
         app_id: "rougarou-term".into(),
         edge: ScratchpadEdge::Top,
+        center: false,
         size: [50.0, 50.0],
         position: None,
         margin: 20,

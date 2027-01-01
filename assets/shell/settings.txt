@@ -521,6 +521,7 @@ rougarou.window_rules | rougarou.window-rules | map @settings.schema.rougarou.wi
 rougarou.session.restore_apps | rougarou.session.restore-apps | toggle |  |  | reopen restore apps login session startup
 # rougarou rougarou-input
 rougarou.input.focus_follows_mouse | rougarou.input.focus-follows-mouse | toggle |  |  | 
+rougarou.input.super_right_click_resize | rougarou.input.super-right-click-resize | toggle |  |  | resize right click super mouse drag window
 rougarou.input.middle_click_paste | rougarou.input.middle-click-paste | toggle |  |  | 
 rougarou.input.touchpad_gestures | rougarou.input.touchpad-gestures | toggle |  |  | touchpad swipe fingers laptop
 rougarou.input.touch_monitor | rougarou.input.touch-monitor | text | adv |  | touchscreen
@@ -569,3 +570,9 @@ hooks.battery_discharging | hooks.events.battery-discharging | hook | adv |  | h
 hooks.battery_plugged | hooks.events.battery-plugged | hook | adv |  | hook command event battery plugged
 hooks.battery_percentage_changed | hooks.events.battery-percentage-changed | hook | adv |  | hook command event battery percentage changed
 hooks.power_profile_changed | hooks.events.power-profile-changed | hook | adv |  | hook command event power profile changed
+# profiles profiles
+- | profiles.list | profiles |  |  | profile preset save switch backup restore git version dotfiles work gaming key binds window rules autostart
+# danger styles
+shell.setup_wizard_enabled | danger.welcome | toggle |  |  | welcome screen login startup setup wizard walkthrough first run
+- | danger.walkthrough | button @settings.schema.danger.walkthrough.button player-play welcome |  |  | welcome screen setup wizard walkthrough open again tour
+- | danger.styles | desktops |  |  | danger zone welcome reset restore default revert start style kiss dwm kde desktop rice hyprland full moon

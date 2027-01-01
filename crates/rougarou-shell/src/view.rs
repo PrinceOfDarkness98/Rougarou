@@ -760,7 +760,12 @@ impl View<'_> {
         if value.is_none() {
             return;
         }
-        let knob = [(x + w * level - 2.5).clamp(x, x + w - 5.), middle - high / 2. - 4., 5., high + 8.];
+        let knob = [
+            (x + w * level - 2.5).clamp(x, (x + w - 5.).max(x)),
+            middle - high / 2. - 4.,
+            5.,
+            high + 8.,
+        ];
         self.c.fill(knob, [2.5; 4], settings.role("on_surface"));
         self.c.border([knob[0] - 1.5, knob[1] - 1.5, 8., high + 11.], [4.; 4], 1.5, settings.role("surface"));
         self.hits.push(bar::hit([x, middle - 16., w, 32.], action));
@@ -814,6 +819,18 @@ impl View<'_> {
             self.hits.push(bar::hit(rect, action));
         }
         w
+    }
+
+    /// The box of a checkbox, on `middle`.
+    pub fn tick(&self, x: f64, middle: f64, on: bool) {
+        let settings = self.settings;
+        let (rect, round) = ([x, middle - 10., 20., 20.], [settings.radius(3.); 4]);
+        let [fill, edge] = if on { ["primary", "on_primary"] } else { ["surface", "outline"] };
+        self.c.fill(rect, round, settings.role(fill));
+        self.c.border(rect, round, 1., settings.role(edge));
+        if on {
+            self.c.glyph(style::glyph("check"), 14., x + 10., middle, settings.role("on_primary"));
+        }
     }
 
     /// Draws content taller than `area`, moved up by `offset`. `draw` gets the left edge, top and

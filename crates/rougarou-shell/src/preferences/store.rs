@@ -409,27 +409,38 @@ impl Store {
     /// Turns changes to the open entry into changes to its list. A new entry waits until it is added.
     pub fn settle(&mut self, changes: Vec<Change>) -> Vec<Change> {
         let mut out = vec![];
-        let mut touched = false;
+        let mut edited = vec![];
         for (path, value) in changes {
             let Some(draft) = self.draft.as_mut().filter(|_| path[0] == "#") else {
                 out.push((path, value));
                 continue;
             };
-            touched = true;
-            match value {
-                Some(value) => {
-                    draft.table.insert(path[1].clone(), value);
+            match &value {
+                Some(v) => {
+                    draft.table.insert(path[1].clone(), v.clone());
                 }
                 None => {
                     draft.table.remove(&path[1]);
                 }
             }
+            edited.push((path[1].clone(), value));
         }
-        if touched
+        if !edited.is_empty()
             && let Some(draft) = &self.draft
-            && draft.index.is_some()
+            && let Some(index) = draft.index
         {
-            out.extend(self.entry(&draft.list, draft.index, Some(draft.table.clone())));
+            if self.named(&draft.list) {
+                if let Some((name, _)) = self.entries(&draft.list).get(index) {
+                    for (key, value) in edited {
+                        let mut path = draft.list.clone();
+                        path.push(name.clone());
+                        path.push(key);
+                        out.push((path, value));
+                    }
+                }
+            } else {
+                out.extend(self.entry(&draft.list, Some(index), Some(draft.table.clone())));
+            }
         }
         out
     }
@@ -512,7 +523,7 @@ impl Store {
                     "position" => text(pad.get("position")?).into(),
                     "margin" => pad.get(key).cloned().unwrap_or(24.into()),
                     "edge" => pad.get(key).cloned().unwrap_or("top".into()),
-                    "autostart" | "hide_on_focus_loss" => {
+                    "center" | "autostart" | "hide_on_focus_loss" => {
                         pad.get(key).cloned().unwrap_or(false.into())
                     }
                     _ => pad.get(key).cloned()?,
@@ -715,8 +726,18 @@ impl Store {
                     ));
                     continue;
                 }
-                ["scratchpads", _, "position"] if value.is_some() => {
+                ["scratchpads", name, "center"] if value == Some(true.into()) => {
+                    out.push((
+                        vec!["scratchpads".into(), name.to_string(), "position".into()],
+                        None,
+                    ));
+                }
+                ["scratchpads", name, "position"] if value.is_some() => {
                     let [x, y] = pair(&value.map(|v| text(&v)).unwrap_or_default()).ok_or(PAIR)?;
+                    out.push((
+                        vec!["scratchpads".into(), name.to_string(), "center".into()],
+                        Some(false.into()),
+                    ));
                     out.push((path, Some(Value::Array(vec![x.into(), y.into()]))));
                     continue;
                 }
@@ -1024,5 +1045,27 @@ fn compositor_edits_keep_monitors_and_shared_values_in_step() {
             ),
             (path("rougarou.appearance.shadow_offset_y"), Some(4.into()))
         ]
+    );
+}
+
+#[test]
+fn clearing_an_optional_key_on_a_named_entry_emits_a_removal() {
+    let mut store = Store::new(
+        table(),
+        toml::from_str("[notification.filter.work]\napp_id='slack'\noverride_duration=6000\n")
+            .unwrap(),
+        None,
+    );
+    let list = path("notification.filter");
+    let entries = store.entries(&list);
+    store.draft = Some(Draft {
+        list,
+        index: Some(0),
+        table: entries[0].1.clone(),
+    });
+    let changes = store.settle(vec![(path("#.override_duration"), None)]);
+    assert_eq!(
+        changes,
+        vec![(path("notification.filter.work.override_duration"), None)]
     );
 }

@@ -162,6 +162,10 @@ pub enum Control {
     PadKeys,
     PadReset,
     BarPresets,
+    /// Whole desktops to go back to.
+    Desktops,
+    /// What the desktop does, saved to switch between.
+    Profiles,
     /// What widgets look like, each choice drawn on a bar.
     Styles,
 }
@@ -390,6 +394,8 @@ fn control(spec: &str, root: &[String]) -> Control {
         "gesture" => Control::Gesture,
         "lanes" => Control::Lanes,
         "bar-presets" => Control::BarPresets,
+        "desktops" => Control::Desktops,
+        "profiles" => Control::Profiles,
         "styles" => Control::Styles,
         "hook" => Control::Hook,
         other => unreachable!("unknown control {other}"),
@@ -516,8 +522,10 @@ pub fn navigation(store: &Store) -> Vec<Nav> {
                 ("calendar", "calendar"),
                 ("system", "tools"),
                 ("monitoring", "activity-heartbeat"),
+                ("profiles", "stack-2"),
             ],
         ),
+        ("reset", &[("danger", "alert-triangle")]),
     ] {
         add(
             category,
@@ -1175,6 +1183,7 @@ fn pad_rows(store: &Store, rows: &mut Vec<Row>) {
                     joined: false,
                 },
             ),
+            ("center", Control::Toggle),
             ("width", slider(1., 100., false)),
             ("height", slider(1., 100., false)),
             ("position", hint("position")),

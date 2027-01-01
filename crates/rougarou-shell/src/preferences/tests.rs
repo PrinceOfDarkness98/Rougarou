@@ -258,6 +258,11 @@ fn every_page_and_popup_draws_with_its_controls_in_the_window() {
             .any(|r| r.path.join(".") == "rougarou.appearance.gaps")
     );
     draw(&page, &settings, (1538, 950));
+    // Narrow Settings windows must not panic on range sliders or preview panels.
+    for tab in ["launcher", "panels", "system"] {
+        page.go(tab);
+        draw(&page, &settings, (300, 500));
+    }
 }
 
 #[test]
@@ -812,7 +817,7 @@ fn unread_settings_say_so() {
     let before = known(&user);
     let mut wrong = vec![];
     for row in &page.rows {
-        // The compositor reads its own, this window reads the next four itself, and no guess below names a palette.
+        // The compositor reads its own, this window reads the next four itself, the welcome screen one, and no guess below names a palette.
         let key = row.path.join(".");
         if row.path.is_empty()
             || row.path[0] == "rougarou"
@@ -821,6 +826,7 @@ fn unread_settings_say_so() {
                 "shell.settings_expand_all_groups",
                 "shell.settings_show_advanced",
                 "shell.settings_window_translucent",
+                "shell.setup_wizard_enabled",
                 "theme.builtin",
             ]
             .contains(&key.as_str())
@@ -1172,6 +1178,47 @@ fn links_lead_to_their_tab() {
 }
 
 #[test]
+fn previews_follow_the_selected_tab_and_leave_room_for_navigation() {
+    let (mut page, settings) = page();
+    page.go("panels");
+    for (tab, panel) in [
+        ("panels|clipboard", "clipboard"),
+        ("control-center|layout", "control_center"),
+    ] {
+        page.run(Act::Tab(tab.into()));
+        let hits = draw(&page, &settings, (1280, 800));
+        let spots: Vec<_> = hits.iter().filter_map(|h| match &h.action {
+            Action::Settings(Act::Set(changes)) if changes.len() == 2 => Some(changes[1].0.join(".")),
+            _ => None,
+        }).collect();
+        assert!(!spots.is_empty());
+        assert!(spots.iter().all(|p| p == &format!("shell.panel.{panel}_position")));
+    }
+    for (tab, path) in [("power|session-panel", "shell.session.actions"), ("power|idle", "idle.behavior")] {
+        page.go("power");
+        page.run(Act::Tab(tab.into()));
+        let hits = draw(&page, &settings, (800, 480));
+        assert!(hits.iter().any(|h| matches!(&h.action,
+            Action::Settings(Act::Entry(p, ..)) if p.join(".") == path)));
+    }
+    let mut filter = None;
+    for name in ["power", "screenshot", "dock", "rougarou-shortcuts"] {
+        page.go(name);
+        let hits = draw(&page, &settings, (900, 480));
+        let y = hits.iter().find(|h| matches!(h.action, Action::Settings(Act::ChangedOnly))).unwrap().y;
+        assert_eq!(*filter.get_or_insert(y), y);
+        if matches!(name, "power" | "screenshot") {
+            assert!(hits.iter().any(|h| matches!(h.action, Action::Settings(Act::Tab(_))) && h.h == 32));
+        }
+    }
+    for name in ["animations", "monitoring"] {
+        page.go(name);
+        draw(&page, &settings, (1280, 800));
+        assert!(page.shown().iter().all(|r| page.top(&page::key(r)).is_some()));
+    }
+}
+
+#[test]
 fn pictures_show_real_settings_and_change_them() {
     let (mut page, settings) = page();
     for name in page
@@ -1215,6 +1262,9 @@ fn pictures_show_real_settings_and_change_them() {
         ("screenshot", "shell.screenshot.ask_name", "false"),
     ] {
         page.go(name);
+        if name == "panels" {
+            page.run(Act::Tab("control-center|layout".into()));
+        }
         assert!(sets(&page, key, value), "{name}: {key}");
     }
 }
@@ -1383,4 +1433,34 @@ fn widgets_follow_the_bar_until_they_have_a_look_of_their_own() {
     page.ask(Ask::Sheet(Sheet::Widget("clock".into())));
     page.run(Act::ChangedOnly);
     assert!(page.asks[0].changed && !page.changed_only);
+}
+
+#[test]
+fn a_style_is_only_used_after_a_tick_and_two_yeses() {
+    let mut page = Page::default();
+    // The card of the first style, or the yes that comes with it.
+    let press = |page: &mut Page, yes: bool| {
+        let (mut data, mut hits) = (vec![0; 600 * 700 * 4], vec![]);
+        let settings = Settings::read("");
+        Canvas::paint(&mut data, 600, 700, 1, |c| {
+            let v = &mut View { c, settings: &settings, pointer: None, hits: &mut hits };
+            page.desktops(v, [0., 0., 600.]);
+        });
+        ui::assert_separate(&hits, 600, 700);
+        let (cards, last) = (styles::all().len(), page.confirm.as_ref().is_some_and(|id| id.ends_with('2')));
+        assert_eq!(hits.len(), cards + if page.confirm.is_some() { 2 } else { 0 });
+        // Yes and Cancel trade places the second time.
+        let Action::Settings(act) = hits.swap_remove(if yes { cards + usize::from(last) } else { 0 }).action else {
+            panic!("a card")
+        };
+        page.run(act)
+    };
+    assert!(press(&mut page, false).is_none() && page.confirm.is_some());
+    assert!(press(&mut page, false).is_none() && page.confirm.is_none(), "taken back");
+    assert!(press(&mut page, false).is_none(), "picked");
+    assert!(press(&mut page, true).is_none(), "the first yes");
+    assert!(matches!(
+        press(&mut page, true),
+        Some(Effect::Look(looks::Act::Style("kiss")))
+    ));
 }

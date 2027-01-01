@@ -4,6 +4,7 @@ mod benches;
 mod cards;
 pub(super) mod catalog;
 mod controls;
+pub use controls::key_label;
 mod displays;
 mod figures;
 mod keys;
@@ -12,6 +13,7 @@ mod looks;
 pub mod pads;
 mod page;
 mod popups;
+mod profiles;
 mod stage;
 pub mod store;
 
@@ -196,6 +198,9 @@ pub struct Slide {
 
 impl Slide {
     fn at(&self, x: f64) -> f64 {
+        if self.wide <= 4. || self.step <= 0. {
+            return self.min.max(self.floor);
+        }
         let part = ((x - self.left - 2.) / (self.wide - 4.)).clamp(0., 1.);
         let n = self.min + ((part * (self.max - self.min)) / self.step).round() * self.step;
         // Steps such as 0.05 have no exact form.
@@ -316,6 +321,10 @@ pub enum Act {
     KeepBar(Option<String>),
     UseBar(String),
     NameBar(String, String),
+    /// Saves the settings as a new profile, or over this one.
+    KeepProfile(Option<String>),
+    DropProfile(String),
+    OpenProfiles,
     Unplace,
     Place(Option<()>),
 }
@@ -368,6 +377,9 @@ pub struct Page {
     told: RefCell<ToldBanner>,
     /// Whether nothing in the group being drawn works yet, which is said once above it.
     idle: Cell<bool>,
+    profiles: profiles::Profiles,
+    /// The styles the Danger Zone resets to, for its pictures.
+    styles: Vec<super::welcome::Desk>,
     pub looks: looks::State,
     pub pictures: super::pictures::Pictures,
     notice: Option<(bool, String)>,
@@ -418,6 +430,7 @@ fn target(context: &str, bar: &str) -> Option<(String, Option<&'static str>)> {
         "bar-presets" => (format!("bar:{bar}"), Some("bar|presets")),
         "settings" => (looks::PAGE.into(), None),
         "themes" => (looks::PAGE.into(), Some("looks")),
+        "styles" => ("danger".into(), None),
         "wallpapers" | "wallpaper" => (looks::PAGE.into(), Some("walls")),
         "shortcuts" | "keybinds" => ("rougarou-shortcuts".into(), None),
         "shell-shortcuts" => (
@@ -437,8 +450,9 @@ fn target(context: &str, bar: &str) -> Option<(String, Option<&'static str>)> {
 }
 
 impl Page {
-    /// Reads everything again. What is open and typed stays.
+    /// Reads everything again. What is open and typed stays, but not a yes to what may be something else by now.
     fn reload(&mut self) {
+        self.confirm = None;
         let (draft, live) = (self.store.draft.take(), self.store.live.take());
         self.store = Store::load();
         (self.store.draft, self.store.live) = (draft, live);
@@ -454,6 +468,7 @@ impl Page {
         };
         self.looks.reload();
         self.rebuild();
+        self.read_profiles();
         if !self.store.notice.is_empty() {
             self.notice = Some((false, self.store.notice.clone()));
         }
@@ -485,12 +500,23 @@ impl Page {
         }
     }
 
+    /// Profiles and styles are only looked at for their own page, as each is compared with all there is.
+    fn read_profiles(&mut self) {
+        self.styles = if self.page == "danger" {
+            Settings::load(None).map_or_else(|_| vec![], |now| super::welcome::offered(&now))
+        } else {
+            vec![]
+        };
+        self.profiles = if self.page == "profiles" || self.searching() { profiles::read() } else { vec![] };
+    }
+
     fn go(&mut self, page: &str) {
         self.page = page.into();
+        self.query.clear();
+        self.read_profiles();
         self.reveal_page.set(true);
         (self.scroll, self.confirm, self.custom, self.ring, self.lit) =
             (0., None, None, None, None);
-        self.query.clear();
         self.focus = None;
         self.picked.clear();
     }
@@ -620,6 +646,7 @@ impl Page {
             }
             Act::Clear => {
                 self.query.clear();
+                self.read_profiles();
                 self.focus = None;
                 self.scroll = 0.;
             }
@@ -805,6 +832,10 @@ impl Page {
                     return Some(Effect::Form(form.act.clone(), values));
                 }
             }
+            Act::OpenProfiles => {
+                let folder = super::profiles::folder().ok()?.to_string_lossy().into_owned();
+                return Some(Effect::Run(format!("exec {}", store::join(&["xdg-open".into(), folder]))));
+            }
             Act::OpenFolder => {
                 let folder = self.keys.as_ref()?.folder();
                 return Some(Effect::Run(format!(
@@ -982,6 +1013,8 @@ impl Page {
             Act::KeepBar(name) => return self.keep_bar(name),
             Act::UseBar(name) => return self.use_bar(&name),
             Act::NameBar(old, name) => return self.name_bar(&old, &name),
+            Act::KeepProfile(name) => return self.keep_profile(name),
+            Act::DropProfile(name) => self.drop_profile(&name),
             Act::Unplace => {
                 self.moved.clear();
                 let changes = self
@@ -1241,6 +1274,9 @@ impl Page {
         }
         if field.id == "search" {
             self.query = field.text.clone();
+            if self.profiles.is_empty() || !self.searching() {
+                self.read_profiles();
+            }
             self.scroll = 0.;
         }
         true
@@ -1715,6 +1751,7 @@ impl Shell {
             // What was asked for can be an advanced setting: a search shows those as well.
             if w.page.rows.iter().any(|r| page::key(r) == group) && !w.page.shown().iter().any(|r| page::key(r) == group) {
                 w.page.query = group.split('|').next().unwrap_or_default().into();
+                w.page.read_profiles();
             } else {
                 w.page.reveal(group, None);
             }
@@ -1977,7 +2014,11 @@ impl Shell {
             }
             if enter || matches!(key, K::Tab | K::ISO_Left_Tab) {
                 let naming = enter && w.page.focus.as_ref().is_some_and(|f| f.id == "look-name");
-                let saving = enter && w.page.focus.as_ref().is_some_and(|f| f.id == bars::NAME);
+                let saving = w.page.focus.as_ref().filter(|_| enter).and_then(|f| match f.id.as_str() {
+                    bars::NAME => Some(Act::KeepBar(None)),
+                    profiles::NAME => Some(Act::KeepProfile(None)),
+                    _ => None,
+                });
                 let effect = w.page.commit();
                 self.preference_effect(effect);
                 if let (Some((at, count)), Some(w)) = (blank, &mut self.preferences) {
@@ -1990,8 +2031,8 @@ impl Shell {
                     }
                     return;
                 }
-                if saving {
-                    self.preference_act(Act::KeepBar(None));
+                if let Some(act) = saving {
+                    self.preference_act(act);
                 }
                 if naming {
                     self.look_act(looks::Act::Keep);

@@ -1360,6 +1360,7 @@
         "look-and-feel": "Look",
         "desktop-shell": "Desktop",
         "compositor-input": "Windows & Input",
+        "reset": "Reset",
         "system-services": "System"
       },
       "groups": {
@@ -1408,6 +1409,8 @@
         "widget-defaults": "Widget Defaults",
         "clipboard": "Clipboard",
         "presets": "Presets",
+        "styles": "Start over with a style",
+        "profiles": "Your profiles",
         "dead-zone": "Dead Zone",
         "desktop-theme": "Desktop Theme",
         "highlights": "Highlights",
@@ -1463,6 +1466,8 @@
         "icons": "Icons"
       },
       "sections": {
+        "danger": "Danger Zone",
+        "profiles": "Profiles",
         "animations": "Animations",
         "monitoring": "Monitoring & Hooks",
         "appearance": "Themes & Wallpaper",
@@ -1851,6 +1856,7 @@
             "annotate": "Screen drawing overlay",
             "bar-switcher": "Switch between saved bars",
             "bar-toggle": "Toggle bar",
+            "welcome": "Open the welcome screen",
             "bluetooth-toggle": "Toggle Bluetooth",
             "brightness-down": "Brightness down",
             "brightness-up": "Brightness up",
@@ -1971,6 +1977,7 @@
             "move-to-monitor-down": "Move window to monitor below",
             "toggle-overview": "Overview",
             "toggle-scratchpad-overview": "Scratchpad overview",
+            "restart": "Restart Rougarou",
             "quit": "Log out"
           }
         },
@@ -2290,6 +2297,10 @@
               "right": "Right"
             }
           },
+          "center": {
+            "label": "Center on screen",
+            "description": "Places the scratchpad in the middle of the screen instead of against its edge. Edge still picks where it slides in from."
+          },
           "width": {
             "label": "Width",
             "description": "Percent of the screen's width."
@@ -2339,6 +2350,10 @@
           "focus-follows-mouse": {
             "label": "Focus follows mouse",
             "description": "Focus windows as the pointer enters them."
+          },
+          "super-right-click-resize": {
+            "label": "Super + right-click resize",
+            "description": "Hold Super and drag with the right mouse button anywhere on a window to resize it."
           },
           "middle-click-paste": {
             "label": "Middle-click paste",
@@ -2400,6 +2415,27 @@
         "high-contrast": {
           "description": "Increase contrast by pushing surface and background colors towards extreme values",
           "label": "High Contrast"
+        }
+      },
+      "profiles": {
+        "list": {
+          "description": "Key binds, window rules, autostart, scratchpads, input, pinned apps and what widgets do. Looks, monitors and your location are not part of it",
+          "label": "Save what your desktop does, and switch between such sets"
+        }
+      },
+      "danger": {
+        "styles": {
+          "description": "Pick one to see what it would change. Nothing happens until you say yes twice",
+          "label": "Reset how your desktop looks"
+        },
+        "walkthrough": {
+          "button": "Open",
+          "description": "Four steps through the styles, how each arranges windows, and colors",
+          "label": "Open the welcome screen now"
+        },
+        "welcome": {
+          "description": "It comes back at every login until you turn this off, here or on the welcome screen",
+          "label": "Show the welcome screen when I log in"
         }
       },
       "appearance": {

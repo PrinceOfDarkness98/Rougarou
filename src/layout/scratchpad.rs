@@ -17,7 +17,8 @@ const SCRATCHPAD_CLAIM: Duration = Duration::from_secs(60);
 
 /// Whether two versions of a scratchpad are shown at the same place.
 fn same_place(a: &ScratchpadConfig, b: &ScratchpadConfig) -> bool {
-    (a.edge, a.size, a.position, a.margin) == (b.edge, b.size, b.position, b.margin)
+    (a.edge, a.center, a.size, a.position, a.margin)
+        == (b.edge, b.center, b.size, b.position, b.margin)
 }
 
 /// Whether `window` is a dialog of `owner`.
@@ -211,6 +212,7 @@ impl Rougarou {
                             [75.0, 60.0],
                             None,
                             ScratchpadEdge::Top,
+                            false,
                             24,
                             area,
                         )
@@ -723,13 +725,22 @@ impl Rougarou {
             return;
         };
         let previous_focus = runtime.previous_focus;
+        let Some(monitor_index) = self.scroller.monitor_index(&output) else {
+            if let Some(runtime) = self.scroller.scratchpads.get_mut(name) {
+                runtime.visible = false;
+                runtime.hiding = false;
+                runtime.output = None;
+            }
+            if self.scroller.focused_scratchpad.as_deref() == Some(name) {
+                self.scroller.focused_scratchpad = None;
+            }
+            self.ipc.touch();
+            return;
+        };
         let Some(rectangle) = self.scratchpad_rectangle(name, &output) else {
             return;
         };
         let Some(edge) = self.scratchpad_edge(name) else {
-            return;
-        };
-        let Some(monitor_index) = self.scroller.monitor_index(&output) else {
             return;
         };
         let (area, current) = {
@@ -798,6 +809,7 @@ fn only_a_new_place_forgets_where_the_mouse_left_it() {
         command: vec!["notes".into()],
         app_id: "Notes".into(),
         edge: ScratchpadEdge::Top,
+        center: false,
         size: [50.0, 50.0],
         position: None,
         margin: 20,
@@ -822,6 +834,13 @@ fn only_a_new_place_forgets_where_the_mouse_left_it() {
         &old,
         &ScratchpadConfig {
             edge: ScratchpadEdge::Left,
+            ..old.clone()
+        }
+    ));
+    assert!(!same_place(
+        &old,
+        &ScratchpadConfig {
+            center: true,
             ..old.clone()
         }
     ));
@@ -886,6 +905,7 @@ pub(super) fn configured_scratchpad_rectangle(
         config.size,
         config.position,
         config.edge,
+        config.center,
         config.margin,
         area,
     )
@@ -895,6 +915,7 @@ pub(crate) fn scratchpad_rectangle_from_options(
     percent: [f64; 2],
     position: Option<[f64; 2]>,
     edge: ScratchpadEdge,
+    center: bool,
     margin: i32,
     area: Rectangle<i32, Logical>,
 ) -> Rectangle<i32, Logical> {
@@ -902,6 +923,7 @@ pub(crate) fn scratchpad_rectangle_from_options(
         percent,
         position,
         edge,
+        center,
         margin,
         rougarou_config::geometry::Rect::new(area.loc.x, area.loc.y, area.size.w, area.size.h),
     );

@@ -60,6 +60,8 @@ In fish, use `set profile (mktemp -d)` for the first line and put `env` in front
 
 **A nested session still controls your real machine.** Its Wi-Fi, Bluetooth, sound, media and power controls act on the host and can disconnect devices. Saved screenshots go to your real home directory.
 
+A new profile opens the welcome screen. Press Escape, or run `rougarou msg panel-close` inside, to skip it.
+
 For a screenshot without the clipboard, run `cargo run --locked --release -- --capture-preview` from the root of the repository. The preview saves one private `rougarou-preview-<pid>.png` in the current directory five seconds after rendering starts. It captures all visible content inside the nested desktop. Existing files are never replaced.
 
 ## Commands to try
@@ -108,7 +110,7 @@ For Arch:
 
 ```sh
 git ls-files -co --exclude-standard -z | tar --null -T - \
-  --transform='s,^,rougarou-0.2.0alpha4/,S' -czf packaging/arch/rougarou-0.2.0alpha4.tar.gz
+  --transform='s,^,rougarou-0.2.0alpha5/,S' -czf packaging/arch/rougarou-0.2.0alpha5.tar.gz
 (cd packaging/arch && makepkg -s)
 ```
 
@@ -118,12 +120,12 @@ The package adds **Rougarou** to the session list of the login screen, which sta
 
 A tag on GitHub makes COPR build the package, run the tests and publish it. If either fails, nothing is published.
 
-1. Raise the version in three places: `0.2.0-alpha.4` in `Cargo.toml`, `0.2.0~alpha4` in the Fedora recipe and `0.2.0alpha4` in the Arch one (also in the commands above). Run `cargo check` to bring `Cargo.lock` along. `rpm` sorts alpha, beta and the finished `0.2.0` in that order. A smaller update in between is `0.2.0-alpha.1.2`, which comes after alpha 1 and before alpha 2.
+1. Raise the version in three places: `0.2.0-alpha.5` in `Cargo.toml`, `0.2.0~alpha5` in the Fedora recipe and `0.2.0alpha5` in the Arch one (also in the commands above). Run `cargo check` to bring `Cargo.lock` along. `rpm` sorts alpha, beta and the finished `0.2.0` in that order. A smaller update in between is `0.2.0-alpha.1.2`, which comes after alpha 1 and before alpha 2.
 2. Run `cargo test --locked` and `sh packaging/fedora/srpm.sh /tmp/srpm`, which stops when the versions differ.
-3. Give the version at the top of `CHANGELOG.md` its date. Commit, then `git tag v0.2.0-alpha.4` and push the commit and the tag.
+3. Give the version at the top of `CHANGELOG.md` its date. Commit, then `git tag v0.2.0-alpha.5` and push the commit and the tag.
 4. When COPR is done, attach its packages to a release on GitHub. COPR deletes old versions after 14 days, and these are how people go back. Do it once for each version of Fedora:
 
 ```sh
 dnf download rougarou --refresh --arch=x86_64 --releasever=45 --destdir=release
-gh release create v0.2.0-alpha.4 release/*.rpm --prerelease --notes "What is new, from CHANGELOG.md"
+gh release create v0.2.0-alpha.5 release/*.rpm --prerelease --notes "What is new, from CHANGELOG.md"
 ```

@@ -80,6 +80,11 @@ pub enum Act {
     /// A command about the look, such as `theme-apply NAME`.
     Apply(String),
     Mode(&'static str),
+    /// One of the styles of the welcome screen.
+    Style(&'static str),
+    Welcome,
+    /// One of the user's profiles.
+    Profile(String),
     Undo,
     /// Naming the look there is now, or a saved one.
     Name(Option<String>),
@@ -1475,11 +1480,7 @@ impl Page {
             "Favorites come first, and bring back the colors they were kept with.",
             Do::Look(Act::Star(None)),
         );
-        let label = v.c.line(
-            v.font(FONT_CAPTION, 400),
-            if w < TIGHT { "" } else { "Subfolders" },
-            None,
-        );
+        let label = v.c.line(v.font(FONT_CAPTION, 400), "Subfolders", None);
         let used = v.toggle(
             end,
             y + h / 2.,
@@ -1671,6 +1672,10 @@ impl Shell {
             return;
         };
         let page = &mut w.page;
+        if page.page == "danger" && page.pictures.poll() {
+            page.styles.iter().for_each(super::super::welcome::Desk::repaint);
+            w.dirty = true;
+        }
         if page.page != PAGE {
             return;
         }
@@ -1734,6 +1739,21 @@ impl Shell {
             Act::Apply(line) => return self.apply_look(&line),
             Act::Mode(mode) => {
                 return self.restyle(&[(path("theme.mode"), Some(mode.into()))], None, vec![]);
+            }
+            Act::Style(id) => return self.use_style(id, None, None),
+            Act::Welcome => {
+                self.open(super::super::welcome::PANEL, "", None);
+                return Ok(());
+            }
+            Act::Profile(name) => {
+                let shown = page.profiles.iter().find(|(n, _)| *n == name);
+                let seen = shown.and_then(|(_, plan)| Some(plan.as_ref().ok()?.lines.clone()));
+                let seen = seen.ok_or("Look at what this profile does first.")?;
+                let done = self.use_profile(&name, Some(&seen));
+                if done.is_err() && let Some(w) = &mut self.preferences {
+                    w.page.reload();
+                }
+                return done;
             }
             Act::Undo => return self.undo_look(),
             Act::Lead(name) => {

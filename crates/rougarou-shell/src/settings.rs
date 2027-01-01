@@ -176,6 +176,11 @@ fn files(path: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// Whether nothing was ever set, by hand or in Settings, for the shell or the compositor.
+pub fn untouched() -> bool {
+    files(None).is_ok_and(|files| files.is_empty()) && crate::config::editor::untouched()
+}
+
 pub fn revision() -> io::Result<Vec<(PathBuf, SystemTime)>> {
     files(None)?
         .into_iter()
@@ -385,7 +390,10 @@ pub fn export(full: bool) -> super::Result<String> {
     let user = read_values(None)?;
     Settings::from_values(&user)?;
     let mut doc = if full {
-        defaults(&user)
+        let mut all = defaults(&user);
+        // Written out, it would keep the welcome screen away wherever this is used.
+        crate::config::editor::put(&mut all, &["shell", "setup_wizard_enabled"], None)?;
+        all
     } else {
         Value::Table(Default::default())
     };
@@ -967,16 +975,28 @@ pub fn edit(changes: &[super::preferences::Change]) -> super::Result<()> {
     save_overrides(&path, layers()?.0, changes)
 }
 
+/// Whether `edit` would take them.
+pub fn check(changes: &[super::preferences::Change]) -> super::Result<()> {
+    let (base, saved) = layers()?;
+    overridden(saved, base, changes).map(|_| ())
+}
+
 fn save_overrides(
     path: &Path,
-    mut base: Value,
+    base: Value,
     changes: &[super::preferences::Change],
 ) -> super::Result<()> {
-    let mut overlay = if path.try_exists()? {
+    let overlay = if path.try_exists()? {
         toml::from_str(&fs::read_to_string(path)?)?
     } else {
         Value::Table(Default::default())
     };
+    let overlay = overridden(overlay, base, changes)?;
+    crate::config::editor::write(path, &toml::to_string_pretty(&overlay)?)?;
+    Ok(())
+}
+
+fn overridden(mut overlay: Value, mut base: Value, changes: &[super::preferences::Change]) -> super::Result<Value> {
     for (key, value) in changes {
         crate::config::editor::put(&mut overlay, key, value.clone())?;
         // Taking back the last value of a table leaves nothing worth keeping.
@@ -993,8 +1013,7 @@ fn save_overrides(
     }
     merge(&mut base, overlay.clone());
     Settings::from_values(&base)?;
-    crate::config::editor::write(path, &toml::to_string_pretty(&overlay)?)?;
-    Ok(())
+    Ok(overlay)
 }
 
 #[test]

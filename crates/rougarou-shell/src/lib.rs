@@ -41,6 +41,7 @@ mod popup;
 mod popups;
 mod preferences;
 mod privacy;
+mod profiles;
 mod rates;
 mod record;
 mod screen_time;
@@ -49,6 +50,7 @@ mod shelf;
 mod shot;
 mod spectrum;
 mod style;
+mod styles;
 mod switcher;
 mod taskbar;
 pub(crate) use rougarou_config::{
@@ -77,6 +79,7 @@ mod status;
 use status::{Device, Level, Shown, Status};
 mod ui;
 mod wayland;
+mod welcome;
 mod work;
 
 use apps::App;
@@ -287,6 +290,7 @@ struct Shell {
     locking: Option<lock::Wish>,
     switcher: switcher::Panel,
     picker: picker::Panel,
+    welcome: welcome::Page,
     shelf: shelf::Shelf,
     pictures: pictures::Pictures,
     /// How to take back the last change of the look, and what the colours were taken from.
@@ -431,6 +435,7 @@ fn run() -> Result<()> {
         },
         switcher: Default::default(),
         picker: Default::default(),
+        welcome: Default::default(),
         shelf: Default::default(),
         thumbs: switcher::Thumbs::new(&globals, &qh),
         recent: vec![],
@@ -531,6 +536,7 @@ fn run() -> Result<()> {
         .load_notes(state.settings.notification.save_history);
     state.hook("started", &[]);
     state.restore_apps();
+    let mut greet = welcome::due();
     loop {
         let wait = state.patience();
         event_loop.dispatch(wait, &mut state)?;
@@ -605,6 +611,11 @@ fn run() -> Result<()> {
                 }
             }
         }
+        // Once there is a screen to show it on.
+        if greet && state.panel.is_none() && state.lock.is_none() && state.surfaces.iter().any(|s| s.kind == Kind::Background) {
+            greet = false;
+            state.open(welcome::PANEL, "", None);
+        }
         state.poll_work();
         state.poll_auth();
         state.poll_drives();
@@ -626,6 +637,7 @@ fn run() -> Result<()> {
         state.poll_den();
         state.poll_pictures();
         state.poll_picker();
+        state.poll_welcome();
         state.poll_thumbs();
         if last_sample.elapsed() >= Duration::from_millis(900) {
             // The graphs take a reading every second, the rest is read every two.
@@ -1436,8 +1448,9 @@ impl Shell {
             let framed = s.kind == Kind::Panel && s.place.is_some();
             let switcher = s.kind == Kind::Panel && self.panel.as_deref() == Some("windows");
             let picker = s.kind == Kind::Panel && picker::is(self.panel.as_deref());
+            let welcome = s.kind == Kind::Panel && self.panel.as_deref() == Some(welcome::PANEL);
             let opacity = eased(
-                if framed || switcher || picker || s.kind == Kind::Shelf || s.kind == Kind::Osd {
+                if framed || switcher || picker || welcome || s.kind == Kind::Shelf || s.kind == Kind::Osd {
                     style::ANIM_NORMAL as f64
                 } else {
                     160.
@@ -1647,7 +1660,7 @@ impl Shell {
                         &self.thumbs.done,
                     );
                 }
-                if picker && let Some(panel) = &self.panel {
+                if (picker || welcome) && let Some(panel) = &self.panel {
                     let v = &mut view::View {
                         c,
                         settings: &self.settings,
@@ -1665,10 +1678,14 @@ impl Shell {
                         pictures: Some(&self.pictures),
                         pointer: None,
                     };
+                    let room = (f64::from(s.size.0), f64::from(s.size.1));
+                    if welcome {
+                        return self.welcome.draw(v, room, opacity, &self.pictures, &live);
+                    }
                     return self.picker.draw(
                         v,
                         panel,
-                        (f64::from(s.size.0), f64::from(s.size.1)),
+                        room,
                         opacity,
                         &self.pictures,
                         &live,
@@ -1824,6 +1841,9 @@ impl Shell {
         }
     }
     fn close(&mut self) {
+        if self.panel.as_deref() == Some(welcome::PANEL) {
+            self.welcome_leave();
+        }
         self.capture.clear();
         self.status.browser.clear();
         self.menu = None;
@@ -1882,6 +1902,9 @@ impl Shell {
         }
         if picker::is(Some(panel)) {
             self.picker_open(&out);
+        }
+        if panel == welcome::PANEL {
+            self.welcome_open(&out);
         }
         self.redraw();
         self.add(out, Kind::Panel);
@@ -2107,6 +2130,7 @@ impl Shell {
     fn open_file(&mut self, path: &std::path::Path) {
         match std::process::Command::new("xdg-open")
             .arg(path)
+            .envs(templates::environment())
             .stdin(std::process::Stdio::null())
             .spawn()
         {
@@ -2232,6 +2256,12 @@ impl Shell {
             ["window-switcher"] | ["window-switcher","hold"] => self.switch_windows(words.len() == 2),
             ["look-switcher"] => self.switch_saved("looks"),
             ["bar-switcher"] => self.switch_saved("bars"),
+            ["profile-list"] => {
+                let names = profiles::all();
+                return if names.is_empty() { "(no profiles)\n".into() } else { names.join("\n") + "\n" };
+            }
+            [verb @ ("profile-save"|"profile-show"|"profile-use"), ..] => return self.profile_message(verb, line.trim().strip_prefix(verb).unwrap_or_default().trim()).unwrap_or_else(|err| format!("error: {err}")),
+            ["welcome"] => self.open(welcome::PANEL, "", None),
             ["config-reload"|"dock-reload"]=>{
                 self.revision = settings::revision().ok();
                 for listener in [&self.sound, &self.players].into_iter().flatten() { listener.refresh(); }
@@ -2253,7 +2283,6 @@ impl Shell {
                     self.status.den.configure(&self.settings);
                     self.selected=0;
                 }
-                if picker::is(self.panel.as_deref()) { self.picker_load(); }
                 if old_daemon != self.settings.daemon {
                     self.notifications = notifications::Service::start(self.settings.daemon);
                 }
@@ -2265,6 +2294,8 @@ impl Shell {
                     }
                     _ => (),
                 }
+                if picker::is(self.panel.as_deref()) { self.picker_load(); }
+                if self.panel.as_deref() == Some(welcome::PANEL) { self.welcome_load(); }
                 self.hide_osd();
                 self.sample();
                 self.close_popups(0);

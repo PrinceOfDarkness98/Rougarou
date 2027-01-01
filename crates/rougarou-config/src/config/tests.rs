@@ -954,6 +954,21 @@ fn compositor_editor_claims_only_changed_sections_and_validates_edits() {
 }
 
 #[test]
+fn a_section_the_editor_gives_back_is_the_users_own_again() {
+    let root = config_tree("give-back");
+    let path = root.join("config.toml");
+    let mut editor = editor::Editor::read(path.clone()).unwrap();
+    let before = editor.document.clone();
+    assert!(editor.own().unwrap().get("appearance").is_none());
+    let look: toml::Value = toml::from_str("gaps = 1").unwrap();
+    editor.save("appearance", Some(look)).unwrap();
+    assert_ne!(editor.document, before);
+    editor.save("appearance", None).unwrap();
+    assert!(editor.own().unwrap().get("appearance").is_none());
+    assert_eq!(editor.document, before);
+}
+
+#[test]
 fn shortcut_editor_preserves_layers_and_rejects_conflicts_and_stale_saves() {
     let root = config_tree("shortcuts");
     let path = root.join("config.toml");
@@ -1616,4 +1631,36 @@ fn window_rules_read_words_and_prefer_exact_names() {
                 .contains("window_rules.foot")
         );
     }
+}
+
+#[test]
+fn keys_and_sections_are_saved_together_or_not_at_all() {
+    let root = config_tree("together");
+    let path = root.join("config.toml");
+    let [keys, shell] = ["keybinds.toml", "shell.toml"].map(|name| root.join(OVERLAY_DIR).join(name));
+    let mut editor = editor::Editor::read(path.clone()).unwrap();
+    let of = |text: &str| Some(toml::from_str::<toml::Value>(text).unwrap());
+    let change = |keys, pads| [(vec!["bindings".into()], keys), (vec!["scratchpads".into()], pads)];
+    let bound = || of("[scratchpads]\n'Super+F9'='notes'");
+    let notes = || of("[notes]\ncommand=['foot']\napp_id='notes'");
+    // The key needs the scratchpad, which is in the other file.
+    assert!(editor.change(&change(bound(), None)).is_err());
+    assert!(!keys.exists() && !shell.exists());
+    editor.change(&change(bound(), notes())).unwrap();
+    assert!(editor.own().unwrap()["bindings"]["scratchpads"].get("Super+F9").is_some());
+    assert!(editor.base().unwrap()["bindings"]["scratchpads"].get("Super+F9").is_none());
+    editor.change(&change(None, None)).unwrap();
+    assert!(!keys.exists());
+}
+
+#[test]
+fn portable_bindings_say_the_same() {
+    let all = shortcuts::portable(&fallback_document()["bindings"]).unwrap();
+    assert!(all.get("focus_left").is_none() && all["commands"].get("Super+Return").is_some(), "{all}");
+    let mine = toml::from_str("close_window=['Super+w']\n[commands]\n'Super+s'=['/opt/bin/rougarou','msg','status']\n'Super+a'=['/opt/rougarou','--nested']").unwrap();
+    let short = shortcuts::portable(&mine).unwrap();
+    assert_eq!(short["commands"]["Super+s"][0].as_str(), Some("rougarou"));
+    assert_eq!(short["commands"]["Super+a"][0].as_str(), Some("/opt/rougarou"));
+    assert_eq!(short["close_window"][0].as_str(), Some("Super+w"));
+    assert_eq!(short, shortcuts::portable(&short).unwrap());
 }
