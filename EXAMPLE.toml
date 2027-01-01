@@ -379,6 +379,8 @@ increase_row_height = ["Super+Ctrl+j", "Super+Ctrl+Down"]
 decrease_master_count = ["Super+minus"]
 increase_master_count = ["Super+equal"]
 toggle_floating = ["Super+Shift+space"]
+# Center the focused floating window, scratchpad, or scrolling column.
+center_window = []
 # Minimized windows come back from the shell's taskbar or dock, or with
 # restore_minimized, newest first.
 minimize_window = ["Super+n"]

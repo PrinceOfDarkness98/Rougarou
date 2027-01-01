@@ -800,6 +800,59 @@ impl Rougarou {
             self.show_scratchpad(name);
         }
     }
+
+    pub(super) fn center_focused_scratchpad(&mut self) -> bool {
+        let Some(name) = self.scroller.focused_scratchpad.clone() else {
+            return false;
+        };
+        let Some((window, output)) = self.scroller.scratchpads.get(&name).and_then(|runtime| {
+            (runtime.visible && !runtime.hiding)
+                .then(|| Some((runtime.window.clone()?, runtime.output.clone()?)))
+                .flatten()
+        }) else {
+            return false;
+        };
+        let Some(monitor_index) = self.scroller.monitor_index(&output) else {
+            return false;
+        };
+        let (area, geometry) = {
+            let monitor = &self.scroller.monitors[monitor_index];
+            let Some(area) = monitor.work_area() else {
+                return false;
+            };
+            let Some(geometry) = monitor.space.element_geometry(&window) else {
+                return false;
+            };
+            (area, geometry)
+        };
+        let target = centered_rectangle(area, geometry.size);
+        let duration = self.animation_duration();
+        let position = start_motion(
+            &mut self.scroller.animations,
+            window.id(),
+            Some(geometry.loc),
+            target.loc,
+            self.start_time.elapsed(),
+            duration,
+        );
+        let monitor = &mut self.scroller.monitors[monitor_index];
+        monitor.space.map_element(window.clone(), position, true);
+        monitor.space.raise_element(&window, false);
+        self.scroller
+            .scratchpad_geometry
+            .entry(name)
+            .or_default()
+            .insert(
+                output,
+                SavedScratchpadGeometry {
+                    location: [target.loc.x - area.loc.x, target.loc.y - area.loc.y],
+                    size: [target.size.w, target.size.h],
+                },
+            );
+        self.save_scratchpad_geometry();
+        crate::drm::redraw(self);
+        true
+    }
 }
 
 #[test]

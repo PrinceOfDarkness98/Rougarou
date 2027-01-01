@@ -63,6 +63,8 @@ pub(super) struct Workspace {
     pub(super) columns: Vec<Column>,
     pub(super) tab_groups: Vec<TabGroup>,
     pub(super) offset: i32,
+    /// Window id whose scrolling column was explicitly centered by `center_window`.
+    pub(super) centered_column_window: Option<usize>,
     pub(super) fullscreen: Option<Window>,
     pub(super) layout: LayoutMode,
     /// The layout of the last layout pass that showed this workspace.

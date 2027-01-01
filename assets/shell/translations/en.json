@@ -1939,6 +1939,7 @@
             "swap-down": "Move window down",
             "close-window": "Close window",
             "toggle-floating": "Float or tile window",
+            "center-window": "Center window",
             "minimize-window": "Minimize window",
             "restore-minimized": "Restore last minimized window",
             "toggle-maximize": "Maximize window",

@@ -1391,6 +1391,75 @@ impl Rougarou {
         true
     }
 
+    /// Centers the focused window: moves a scratchpad or floating window to
+    /// the middle of the monitor's work area, or centers the focused column in
+    /// the scrolling layout.
+    fn center_window(&mut self) -> bool {
+        if self.center_focused_scratchpad() {
+            return false;
+        }
+        let Some(output) = self.scroller.focused_output.clone() else {
+            return false;
+        };
+        let Some(monitor_index) = self.scroller.monitor_index(&output) else {
+            return false;
+        };
+        let Some(window) = self.scroller.monitors[monitor_index]
+            .active()
+            .focused_window()
+            .cloned()
+        else {
+            return false;
+        };
+        if self.scroller.monitors[monitor_index]
+            .active()
+            .fullscreen
+            .is_some()
+        {
+            return false;
+        }
+        let monitor = &self.scroller.monitors[monitor_index];
+        let workspace = monitor.active();
+        if workspace.is_floating(&window) {
+            let Some(area) = monitor.work_area() else {
+                return false;
+            };
+            let client_area = if has_bar(workspace, &window, &self.config) {
+                bar_client_rectangle(area, bar_height(&self.config))
+            } else {
+                area
+            };
+            let current_size = monitor.space.element_geometry(&window).map(|g| g.size);
+            let own = self
+                .scroller
+                .manual_floating
+                .entry(window.id())
+                .or_default();
+            let size = own
+                .size
+                .or(current_size)
+                .unwrap_or_else(|| floating_size(&window));
+            let location = centered_rectangle(client_area, size).loc;
+            own.snap = None;
+            own.size = Some(size);
+            own.location = Some(location);
+            return true;
+        }
+        if workspace.layout == LayoutMode::Scrolling {
+            if workspace
+                .maximized(&self.scroller.manual_floating)
+                .is_some()
+            {
+                return false;
+            }
+            self.scroller.monitors[monitor_index]
+                .active_mut()
+                .centered_column_window = Some(window.id());
+            return true;
+        }
+        false
+    }
+
     /// Snaps a floating window, or frees it when `next` says `None`. Reports
     /// whether that changed anything.
     fn change_snap(
@@ -1549,6 +1618,7 @@ impl Rougarou {
             // the keyboard action dispatcher.
             Action::TabGroupDrag => false,
             Action::ToggleFloating => self.toggle_floating(),
+            Action::CenterWindow => self.center_window(),
             Action::MinimizeWindow => {
                 let window = self
                     .scroller
@@ -2829,13 +2899,23 @@ impl Rougarou {
                     workspace_gap(workspace, &self.config),
                     lone_full_width(&self.config),
                 );
+                let pin_centered = workspace.centered_column_window.is_some_and(|id| {
+                    workspace
+                        .focused_column()
+                        .and_then(|column| workspace.columns.get(column))
+                        .is_some_and(|column| column.windows.iter().any(|window| window.id() == id))
+                });
+                if !pin_centered {
+                    workspace.centered_column_window = None;
+                }
                 workspace.offset = viewport_offset(
                     workspace.offset,
                     workspace.focused_column(),
                     &widths,
                     geometry.size.w,
                     gap,
-                    self.config.layout.scrolling.center_focused_column && animate && reveal_output,
+                    (self.config.layout.scrolling.center_focused_column && animate && reveal_output)
+                        || pin_centered,
                     reveal_output,
                 );
                 place_columns(&workspace.columns, geometry, &widths, gap, workspace.offset)
