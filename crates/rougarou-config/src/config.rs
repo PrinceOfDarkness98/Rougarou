@@ -251,6 +251,7 @@ pub enum Action {
     MoveToPreviousWorkspace,
     MoveToNextWorkspace,
     LaunchCommand(usize),
+    Restart,
     Quit,
 }
 
@@ -309,6 +310,8 @@ pub struct ScratchpadConfig {
     pub command: Vec<String>,
     pub app_id: String,
     pub edge: ScratchpadEdge,
+    /// Centers the scratchpad in the work area instead of anchoring it to its edge.
+    pub center: bool,
     pub size: [f64; 2],
     pub position: Option<[f64; 2]>,
     pub margin: i32,
@@ -325,6 +328,7 @@ impl Default for ScratchpadConfig {
             command: Vec::new(),
             app_id: String::new(),
             edge: ScratchpadEdge::Top,
+            center: false,
             size: [75.0, 60.0],
             position: None,
             margin: 24,
@@ -748,6 +752,8 @@ impl AnimationConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct InputConfig {
     pub focus_follows_mouse: bool,
+    /// Super + right-click drags the nearest edges of a window to resize it.
+    pub super_right_click_resize: bool,
     pub middle_click_paste: bool,
     /// Highlighted text goes on the clipboard as well as the primary selection.
     pub copy_on_select: bool,
@@ -764,6 +770,7 @@ impl Default for InputConfig {
     fn default() -> Self {
         Self {
             focus_follows_mouse: false,
+            super_right_click_resize: false,
             // Primary selection is what every other desktop does; a session
             // that silently lost middle-click paste reads as broken, not as
             // minimal. It sits with `direct_scanout` on the short list of
@@ -1644,6 +1651,7 @@ const DEFAULT_BINDINGS: &[(&str, &str, Action, &[&str])] = &[
     ("tabs",     "tab_group_drag",             Action::TabGroupDrag,                          &[]),
     ("session",  "toggle_overview",            Action::ToggleOverview,                        &[]),
     ("session",  "toggle_scratchpad_overview", Action::ToggleScratchpadOverview,              &[]),
+    ("session",  "restart",                    Action::Restart,                               &[]),
     ("session",  "quit",                       Action::Quit,                                  &["Super+Shift+Escape"]),
 ];
 
